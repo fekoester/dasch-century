@@ -23,6 +23,7 @@ Usage:
 """
 import argparse
 import time
+from functools import partial
 
 import jax
 import jax.numpy as jnp
@@ -40,6 +41,7 @@ D_COARSE = np.linspace(-3.0, 5.0, 41).astype(np.float32)   # 0.2 mag; index 15 i
 I0 = 15
 D_FINE = np.linspace(-0.2, 0.2, 21).astype(np.float32)     # 0.02 mag around the coarse maximum
 SLOTS = 1 << 15                                            # window x row slots per scoring call
+WMAX = 64                                                  # windows per scoring call (per-bin sums: W x NB)
 WPRED = 64                                                 # windows per transformer call
 ROWK = ("mu0", "var0", "eta", "m", "e", "good", "ctl", "lim")
 
@@ -48,15 +50,27 @@ def stride(L):
     return max(1, L // 2)
 
 
-def windows(bins):
-    """(L, start_bin, r0, r1) for every window with at least one row; bins sorted per row."""
+END_STEP = 4                                               # head / tail windows every 2 yr
+
+
+def windows(bins, ends=False):
+    """(L, start_bin, r0, r1, kind) for every window with at least one row; bins sorted per row.
+    kind 0: spans of LENGTHS bins. ends=True adds kind 1 (tail: hide everything from a bin on, i.e. forecast
+    from the past) and kind 2 (head: hide everything before a bin): one-sided windows for persistent changes."""
     out = []
     for L in LENGTHS:
         for s in range(0, NB - L + 1, stride(L)):
-            r0, r1 = np.searchsorted(bins, s), np.searchsorted(bins, s + L)
-            if r1 > r0:
-                out.append((L, s, r0, r1))
-    return np.array(out, dtype=np.int64)
+            out.append((L, s, 0))
+    if ends:
+        for s in range(END_STEP, NB - END_STEP + 1, END_STEP):
+            out.append((NB - s, s, 1))
+            out.append((s, 0, 2))
+    w = []
+    for L, s, k in out:
+        r0, r1 = np.searchsorted(bins, s), np.searchsorted(bins, s + L)
+        if r1 > r0:
+            w.append((L, s, r0, r1, k))
+    return np.array(w, dtype=np.int64)
 
 
 @jax.jit
@@ -72,19 +86,20 @@ def _predict(params, tok, cls, masks):
     return mae.heads(params, zb)
 
 
-@jax.jit
-def _score(rows, valid, ob, ub, wb, onehot, Dg, glob):
+@partial(jax.jit, static_argnames="W")
+def _score(rows, valid, ob, ub, wb, seg, Dg, glob, W):
     """l_W(D) - l_W(D_ref) per window, with D_ref the last column of Dg.
     rows: dict of (W, R) row arrays, padded with copies of real rows; valid (W, R); ob/ub/wb (W, R) per-row
-    predictions; onehot (W, R, L) local bin; Dg (W, nD)."""
+    predictions; seg (W, R) = window slot * NB + bin; Dg (W, nD)."""
     shift = (ob[..., None, None] + np.sqrt(2.0) * ub[..., None, None] * mae.GH_Z[:, None]
              + Dg[:, None, None, :])                                                  # (W, R, K, nD)
     x = {k: rows[k][..., None, None] for k in ROWK}
     ll = hm.row_terms(x["mu0"] + shift, x["var0"] + wb[..., None, None] ** 2, x["eta"], x["m"], x["e"],
                       x["good"], x["ctl"], x["lim"], glob[0], glob[1], glob[2])
     ll = jnp.where(valid[..., None, None], ll, 0.0)        # padding must not reach the sum (0 * -inf = nan)
-    Lk = jnp.einsum("wrl,wrkd->wlkd", onehot, ll)                                     # per bin
-    lp = jax.scipy.special.logsumexp(Lk + jnp.log(mae.GH_W / np.sqrt(np.pi))[:, None], axis=2)
+    K, nD = ll.shape[-2:]
+    Lk = jax.ops.segment_sum(ll.reshape(-1, K, nD), seg.reshape(-1), num_segments=W * NB).reshape(W, NB, K, nD)
+    lp = jax.scipy.special.logsumexp(Lk + jnp.log(mae.GH_W / np.sqrt(np.pi))[:, None], axis=2)  # empty bin: 0
     return (lp - lp[..., -1:]).sum(1)                                                 # (W, nD)
 
 
@@ -92,18 +107,18 @@ def _bucket(n):
     return 1 << max(4, int(np.ceil(np.log2(max(n, 1)))))
 
 
-def search_star(params, data, i):
-    """All windows of star i: L, t0, t1, n_rows, n_good, S, D, sD."""
+def search_star(params, data, i, ends=False):
+    """All windows of star i: L, t0, t1, kind, n_rows, n_good, S, D, sD."""
     bt = {k: jnp.asarray(v) for k, v in data.batch([i]).items()}
     tok, cls = _tokens(params, bt)
     sl = slice(data.start[i], data.start[i] + data.n[i])
     bins = data.bin_of_row[sl]
     rows = {k: data.rows["r_" + k][sl] for k in ROWK}
     glob = jnp.asarray(data.glob[i], jnp.float32)
-    win = windows(bins)
+    win = windows(bins, ends)
     nw = len(win)
     masks = np.zeros((nw, NB), bool)
-    for k, (L, s, _, _) in enumerate(win):
+    for k, (L, s, _, _, _) in enumerate(win):
         masks[k, s:s + L] = True
     O, U, Wd = (np.zeros((nw, NB), np.float32) for _ in range(3))
     for c in range(0, nw, WPRED):
@@ -114,12 +129,11 @@ def search_star(params, data, i):
         O[c:c + n_], U[c:c + n_], Wd[c:c + n_] = o[:n_], u[:n_], w[:n_]
 
     S, D, sD = np.zeros(nw), np.zeros(nw), np.zeros(nw)
-    for L in LENGTHS:
-        ks = np.flatnonzero(win[:, 0] == L)
-        if len(ks) == 0:
-            continue
-        R = _bucket((win[ks, 3] - win[ks, 2]).max())
-        Wc = max(1, SLOTS // R)
+    nrow = win[:, 3] - win[:, 2]
+    buck = np.array([_bucket(n) for n in nrow])
+    for R in np.unique(buck):
+        ks = np.flatnonzero(buck == R)
+        Wc = int(min(WMAX, max(1, SLOTS // R)))
         for c in range(0, len(ks), Wc):
             kk = ks[c:c + Wc]
             n_ = len(kk)
@@ -130,15 +144,14 @@ def search_star(params, data, i):
             g = {k: jnp.asarray(v[idx].astype(np.float32 if v.dtype != bool else bool)) for k, v in rows.items()}
             vj = jnp.asarray(valid)
             rb = bins[idx]
-            loc = np.clip(rb - win[kp, 1][:, None], 0, L - 1)
-            onehot = jnp.asarray((np.eye(L, dtype=np.float32)[loc] * valid[..., None]))
+            seg = jnp.asarray((np.arange(Wc)[:, None] * NB + rb).astype(np.int32))
             pick = lambda A: jnp.asarray(A[kp[:, None], rb])
             ob, ub, wb = pick(O), pick(U), pick(Wd)
-            coarse = np.asarray(_score(g, vj, ob, ub, wb, onehot, jnp.asarray(np.tile(D_COARSE, (Wc, 1))), glob))
+            coarse = np.asarray(_score(g, vj, ob, ub, wb, seg, jnp.asarray(np.tile(D_COARSE, (Wc, 1))), glob, Wc))
             coarse = coarse - coarse[:, I0:I0 + 1]
             Dc = D_COARSE[np.argmax(coarse, 1)]
             Dg = np.concatenate([Dc[:, None] + D_FINE[None], np.zeros((Wc, 1), np.float32)], 1)
-            fine = np.asarray(_score(g, vj, ob, ub, wb, onehot, jnp.asarray(Dg), glob))[:, :-1]
+            fine = np.asarray(_score(g, vj, ob, ub, wb, seg, jnp.asarray(Dg), glob, Wc))[:, :-1]
             j = np.clip(np.argmax(fine, 1), 1, len(D_FINE) - 2)
             r = np.arange(Wc)
             f0, f1, f2 = fine[r, j - 1], fine[r, j], fine[r, j + 1]
@@ -155,13 +168,14 @@ def search_star(params, data, i):
     cg = np.concatenate([[0], np.cumsum(rows["good"])])
     good = cg[win[:, 3]] - cg[win[:, 2]]
     return pd.DataFrame(dict(L=win[:, 0], t0=T_LO + BIN * win[:, 1], t1=T_LO + BIN * (win[:, 1] + win[:, 0]),
+                             kind=np.array(["span", "tail", "head"])[win[:, 4]],
                              n_rows=win[:, 3] - win[:, 2], n_good=good, S=S, D=D, sD=sD))
 
 
-def search(params, data, idx, out_prefix=None, verbose=True):
+def search(params, data, idx, out_prefix=None, verbose=True, ends=False):
     t0, parts = time.time(), []
     for c, i in enumerate(idx):
-        w = search_star(params, data, i)
+        w = search_star(params, data, i, ends)
         w.insert(0, "star", data.names[i])
         w.insert(1, "field", data.field[i])
         parts.append(w)
@@ -268,6 +282,7 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--shape", default="box", choices=["box", "ramp", "asym", "periodic"])
     ap.add_argument("--noleak", action="store_true", help="model trained with mae train --noleak")
+    ap.add_argument("--ends", action="store_true", help="add one-sided head/tail windows (persistent changes)")
     o = ap.parse_args()
     if o.cmd == "inject":
         inject_field(o.args[0], o.args[1], o.args[2], n_inj=o.n, seed=o.seed, shape=o.shape)
@@ -282,7 +297,7 @@ def main():
         names = set(open(o.stars).read().split())
         idx = idx[[n.split(":", 1)[1] in names for n in data.names[idx]]]
     print(f"searching {len(idx)} stars", flush=True)
-    W, best = search(params, data, idx, o.args[1])
+    W, best = search(params, data, idx, o.args[1], ends=o.ends)
     print(calibration(W))
     print(best.sort_values("S_max", ascending=False).head(15).round(3).to_string())
 

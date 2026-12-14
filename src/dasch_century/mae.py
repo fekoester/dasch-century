@@ -163,8 +163,22 @@ def row_features(bt):
     return f * valid[..., None]
 
 
+TAIL_FRAC = 0.0           # probability of a one-sided (head or tail) mask instead of spans; set by train --tail-frac
+
+
 def span_mask(rng, nonempty):
-    """(NB,) bool: contiguous spans of log-uniform length until MASK_FRAC of the non-empty bins are hidden."""
+    """(NB,) bool: contiguous spans of log-uniform length until MASK_FRAC of the non-empty bins are hidden.
+    With probability TAIL_FRAC instead everything after (or before) a cut is hidden, the cut leaving 10-60% of
+    the non-empty bins hidden: forecasting / hindcasting, so that persistent changes can be tested one-sidedly."""
+    if TAIL_FRAC > 0 and rng.uniform() < TAIL_FRAC:
+        ne = np.flatnonzero(nonempty)
+        k = max(1, int(round(rng.uniform(0.1, 0.6) * len(ne))))
+        m = np.zeros(NB, bool)
+        if rng.uniform() < 0.5:
+            m[ne[-k]:] = True             # tail
+        else:
+            m[:ne[k - 1] + 1] = True      # head
+        return m
     target = max(1, int(round(MASK_FRAC * nonempty.sum())))
     m = np.zeros(NB, bool)
     cand = np.flatnonzero(nonempty)
@@ -668,12 +682,14 @@ if __name__ == "__main__":
     ap.add_argument("--val-fields", default="", help="comma-separated field indices held out for validation")
     ap.add_argument("--kernels", nargs="*", default=[], help="noise.json per field (analyze)")
     ap.add_argument("--noleak", action="store_true", help="no star-level features fitted on all rows")
+    ap.add_argument("--tail-frac", type=float, default=0.0, help="fraction of one-sided (head/tail) training masks")
     o = ap.parse_args()
     vf = [int(x) for x in o.val_fields.split(",") if x != ""]
     if o.cmd == "build":
         build_field(o.args[0], o.args[1])
     elif o.cmd == "train":
         jax.config.update("jax_enable_x64", False)    # train in float32 (hiermodel switches x64 on at import)
+        TAIL_FRAC = o.tail_frac
         train(o.args[0], o.args[1:], steps=o.steps, eval_every=o.eval_every, val_fields=vf, noleak=o.noleak)
     else:
         analyze(o.args[0], o.args[1:], o.kernels, val_fields=vf, noleak=o.noleak)
