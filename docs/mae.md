@@ -110,6 +110,52 @@ nothing about long-range structure.
 3. **Embeddings:** structure against known variability (excess scatter $s_i$, $|z_b|$, the
    joint-fit $\Lambda$) and later Gaia DR3 / VSX classes.
 
+## Results
+
+### Prototype (2 fields, random 15% star split)
+- 633 stars, 4000 steps. The MAE gains $+1.3$ millinats per masked plate over the null.
+- The original Gaussian GP with the full field kernel lost $-2.1$ millinats per plate.
+- This split is in-distribution: validation stars share plates and fields with the training stars.
+
+### All fields, whole-field hold-out (`figures/mae_all/fig_mae_gain.png`)
+- **Setup:** 13 fields, 3262 stars, $1.1\times10^7$ plate rows. Trained on 11 fields (2844 stars).
+  Validated on two fields never seen in training: f330p30 (240 stars) and f110p35 (178 stars).
+  12k steps, about 63 min on 4 CPUs.
+- **Training curve:** the validation gain plateaus at $\approx+0.4$ millinats/plate from step 4k on.
+
+| val (418 stars) | pooled gain [millinats/plate] | 95% bootstrap CI | total [nats] |
+|---|---|---|---|
+| MAE | **+0.40** | [+0.16, +0.57] | +179 |
+| GP-ML (per-star kernel, EP) | −0.12 | [−0.32, +0.09] | −60 |
+| GP-field (short field kernel, EP) | −2.4 | | −1186 |
+| MAE − GP-ML | +0.48 | [+0.26, +0.71] | +238 |
+
+- **Per field:** f110p35 (the field with strong slow drift, $A_l=0.016$ mag², $l_l=27$ yr) gives
+  MAE $+0.68$ and GP-ML $-0.24$. f330p30 gives MAE $+0.17$ and GP-ML $-0.05$.
+- **By excess-scatter quartile:**
+
+| quartile | MAE | GP-ML | GP-field | MAE > GP-ML |
+|---|---|---|---|---|
+| Q1 (quietest) | +0.03 | −0.21 | −1.73 | 44% |
+| Q2 | −0.34 | −0.25 | −1.90 | 42% |
+| Q3 | +0.18 | −0.22 | −5.65 | 58% |
+| Q4 (most variable) | **+1.69** | +0.23 | −0.55 | 65% |
+
+- **Pairwise tests:**
+  - MAE vs GP-ML: Wilcoxon $p=0.004$ on per-star gains.
+  - MAE vs GP-field: wins on 86% of stars ($p\sim10^{-48}$).
+  - MAE vs null: wins on 46% of stars ($p=0.78$). The median star gains nothing; the pooled
+    gain comes from variable stars, and the gain correlates with $s_i$ (Spearman 0.24) and $|b|$ (0.29).
+- **Robustness:** trimming the 5 best and 5 worst stars leaves the MAE total at +133 nats.
+
+**Reading.** Across fields, the learned null transfers, but the in-field gain ($+1.3$) shrinks to
+$+0.4$ on new fields. A per-star stationary GP with the correct censored likelihood is no better
+than the hierarchical null: its evidence-selected kernels overfit as often as they help, and only
+22% of stars beat the null. The MAE's advantage is concentrated in the most variable quartile.
+There, structure is non-stationary: episodes, ramps and season-dependent behaviour that one
+exponential kernel cannot represent. In Q2 the MAE is slightly worse than both the null and GP-ML.
+That is the price of a learned prior on stars with nothing to learn.
+
 ## Known caveats
 
 - **Leak into the null.** $\mu^0$ uses the star's $a_i,b_i,\delta_{i,s}$, fitted on all rows

@@ -41,7 +41,7 @@ def main(prefix, out):
     ax.set_xlabel("star excess scatter s_i [mag]")
     ax.set_ylabel("gain over null [millinats / plate]")
     ax.set_title("Per validation star")
-    ax.legend(fontsize=8, loc="upper left")
+    ax.legend(fontsize=8, loc="upper left", framealpha=0.95)
 
     ax = axs[2]
     ms = [m for m in ("gp", "gpml", "mae") if f"lp_{m}" in ev]
