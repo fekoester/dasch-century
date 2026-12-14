@@ -5,6 +5,10 @@ r = m - mu0, are split by plate series. Per series: shift = mean(r | in window) 
 max(T, 5) yr outside the window), with standard errors from the scatter. A real change of the star moves all
 series together (chi2 of the shifts about their weighted mean is ~ dof; several series significant on their
 own). A calibration, blending or series-specific artefact shows up in one series only.
+Fadings carried by non-detections are tested by detfrac(): detection fraction on plates deep enough to see the
+star, inside vs outside the window, per series. Local zero-point errors are tested by neighbours(): the same
+shift for the nearest stars on the same plates, and for the differential light curve. Blends and
+misidentifications (two levels alternating plate by plate) are tested by bimodal().
 
 Usage: python scripts/series_check.py <candidates.csv> <data_dir> <hm_dir> <out.csv> [--top 30]
 """
@@ -55,6 +59,106 @@ def check(df, star, t0, t1, min_n=4):
                 frac_flagged_in=flagged), R
 
 
+def detfrac(df, star, t0, t1, margin=0.75):
+    """For fadings carried by non-detections: on plates deep enough to see the star at its null brightness
+    (limit - mu0 >= margin), compare the detection fraction inside the window with the same series' fraction
+    within max(T, 5) yr outside it. Under 'no change' the in-window detections per series are binomial with the
+    out-of-window rate; returns the pooled observed/expected counts, a z-score of the deficit, and the number of
+    series with an individual deficit at p < 0.01."""
+    from scipy.stats import binom
+    T = t1 - t0
+    pad = max(T, 5.0)
+    s = df[(df.star == star)]
+    s = s[(s.limiting_mag_local - s.mu0) >= margin]
+    inn = s[(s.year >= t0) & (s.year < t1)]
+    out = s[((s.year >= t0 - pad) & (s.year < t0)) | ((s.year >= t1) & (s.year < t1 + pad))]
+    obs = exp = var = 0.0
+    n_in = nser = nsig = 0
+    for ser, g in inn.groupby("series"):
+        o = out[out.series == ser]
+        if len(o) < 4:
+            continue
+        q = np.clip((o.cens == 0).mean(), 0.02, 0.98)
+        k = int((g.cens == 0).sum())
+        obs, exp, var, n_in, nser = obs + k, exp + len(g) * q, var + len(g) * q * (1 - q), n_in + len(g), nser + 1
+        nsig += int(binom.cdf(k, len(g), q) < 0.01)
+    return dict(df_series=nser, df_n_deep_in=n_in, df_det_obs=obs, df_det_exp=round(exp, 1),
+                df_z=(obs - exp) / np.sqrt(var) if var > 0 else np.nan, df_series_sig=nsig)
+
+
+def neighbours(df, star, t0, t1, k=8):
+    """Local-calibration test: residuals of the k nearest stars (on the sky) on the very plates where the candidate
+    is detected. nb_shift = mean over neighbours of (in-window mean - out-of-window mean); diff_shift = same for the
+    plate-by-plate differential r_cand - mean_k r_nb. A local zero-point error moves the neighbours with the
+    candidate (nb_shift ~ shift, diff_shift ~ 0); a change of the star survives in diff_shift."""
+    T = t1 - t0
+    pad = max(T, 5.0)
+    pos = df.groupby("star")[["ra", "dec"]].first()
+    c = pos.loc[star]
+    dra = (pos.ra - c.ra) * np.cos(np.radians(c.dec))
+    dist = np.hypot(dra, pos.dec - c.dec).drop(star)
+    nb = dist.nsmallest(k).index
+    g = df[(df.cens == 0)]
+    win = lambda y: (y >= t0) & (y < t1)
+    near = lambda y: ((y >= t0 - pad) & (y < t0)) | ((y >= t1) & (y < t1 + pad))
+    s = g[(g.star == star) & (win(g.year) | near(g.year))].set_index("plate")
+    R = g[g.star.isin(nb) & g.plate.isin(s.index)].pivot_table(index="plate", columns="star", values="r")
+    R = R.reindex(s.index)
+    nbm = R.mean(1)
+    inn = win(s.year).values
+    out = s.index.size and near(s.year).values
+
+    def shift(v):
+        v = pd.Series(v.values if hasattr(v, "values") else v)
+        a, b = v[inn].dropna(), v[out].dropna()
+        if len(a) < 3 or len(b) < 3:
+            return np.nan, np.nan
+        return a.mean() - b.mean(), np.sqrt(a.var(ddof=1) / len(a) + b.var(ddof=1) / len(b))
+
+    ns, nse = shift(nbm)
+    ds, dse = shift(s.r.values - nbm.values)
+    return dict(nb_k=len(nb), nb_sep_arcmin=float(dist[nb].max() * 60), nb_shift=ns, nb_se=nse,
+                diff_shift=ds, diff_se=dse)
+
+
+def bimodal(df, star, t0, t1, D, tol=0.4):
+    """Blend / misidentification test for large shifts: a star that really changes by D sits at the new level on
+    every plate of the window, whereas a neighbour picked up on some plates gives two levels (0 and ~D) at the
+    same time, alternating from plate to plate. Returns the fractions of in-window good residuals within tol of
+    0 and of D (relative to the star's median out-of-window residual) and those of the whole light curve."""
+    s = df[(df.star == star) & (df.cens == 0)]
+    w = (s.year >= t0) & (s.year < t1)
+    base = s.r[~w].median()
+    r = s.r - base
+    f = lambda m, lvl: float(np.mean(np.abs(r[m] - lvl) < tol)) if m.sum() else np.nan
+    beyond = np.sign(D) * r > abs(D) / 2      # past the half-way level, towards D
+    g = lambda m: float(beyond[m].mean()) if m.sum() else np.nan
+    return dict(bm_at0_in=f(w, 0.0), bm_atD_in=f(w, D), bm_atD_out=f(~w, D),
+                bm_half_in=g(w), bm_half_out=g(~w), bm_n_half_out=int(beyond[~w].sum()))
+
+
+def verdict(c):
+    """Rule-based class of a vetted candidate (see docs/notes.md)."""
+    big = abs(c.D) >= 0.7
+    ns, n2 = c.get("n_series", 0), c.get("n_series_2sig_same_sign", 0)
+    if big and ns == 0:
+        # too few detections inside the window for a per-series shift: the score is carried by non-detections
+        if c.D < 0:
+            return "too few detections per series"
+        return "fade carried by non-detections" + ("; detections at baseline" if c.get("bm_half_in", 1) < 0.5 else "")
+    if big and ((c.get("bm_half_in", 1) <= 0.85 and c.get("bm_at0_in", 0) >= 0.1)
+                or c.get("bm_n_half_out", 0) >= 10):
+        return "blend/misID: two levels"
+    if ns >= 2 and n2 >= 2 and (c.get("p_homog", 0) > 0.01 or n2 == ns):
+        nb, nbse, sh = c.get("nb_shift", 0), c.get("nb_se", np.inf), c.get("shift_wmean", 0)
+        if np.sign(nb) == np.sign(sh) and abs(nb) > 2 * nbse and abs(nb) > 0.5 * abs(sh):
+            return "local zero-point"
+        return "multi-series consistent"
+    if ns <= 1:
+        return "single series"
+    return "series-inconsistent"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("candidates")
@@ -73,11 +177,15 @@ def main():
         if c.fname not in cache:
             cache = {c.fname: residuals(f"{o.data_dir}/{c.fname}.parquet", f"{o.hm_dir}/{c.fname}")}
         summ, R = check(cache[c.fname], c.sid, c.t0, c.t1)
+        summ.update(detfrac(cache[c.fname], c.sid, c.t0, c.t1))
+        summ.update(neighbours(cache[c.fname], c.sid, c.t0, c.t1))
+        summ.update(bimodal(cache[c.fname], c.sid, c.t0, c.t1, c.D))
         res.append(dict(star=c.star, fname=c.fname, t0=c.t0, t1=c.t1, D=c.D, S_clean=c.S_clean, **summ))
         if len(R):
             print(f"{c.star} {c.t0:.1f}-{c.t1:.1f} D={c.D:+.2f}:  " + "  ".join(
                 f"{r.series}:{r['shift']:+.2f}+-{r.se:.2f}(n={r.n_in})" for _, r in R.iterrows()), flush=True)
     out = pd.DataFrame(res)
+    out["verdict"] = [verdict(r) for _, r in out.iterrows()]
     out.to_csv(o.out, index=False)
     print(out.round(3).to_string())
 

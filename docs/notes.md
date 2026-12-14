@@ -267,3 +267,92 @@ q = 0.05 / 0.01 / 0.001.
      - 7:132436178: two detection clusters 3.5 mag apart, which looks like a neighbour mismatch
      - 7:132398228
      - 6:127141921
+
+## All 13 fields: candidate list and vetting (2026-12-15, 04:30 JST)
+
+The search ran on the 11 training fields too (2844 stars, finished 04:17 JST). Together with the
+held-out fields that gives 3262 stars.
+- The MAE was trained on the training fields' light curves, so it may have partly memorised their
+  events, which would lower $S$ there. The held-out fields remain the clean test.
+
+**Pipeline.** `scripts/candidates.py` then `scripts/series_check.py`.
+- `candidates.py`: coherence veto per field, $S_{\rm clean}$, per-field 99% quantile, quality flags.
+  Output: `results/search_all_candidates.csv`.
+- `series_check.py` runs four tests on the top 40 unflagged stars
+  (`results/search_all_vetting.csv`):
+  1. **Plate-series shifts** (as before).
+  2. **Detection fraction** on plates deep enough to see the star ($\ell-\mu^0\ge0.75$), inside vs
+     outside the window, per series.
+  3. **Nearest-neighbour shift** on the same plates, plus the differential light curve. This tests
+     for local zero-point errors.
+  4. **Two-level test** for blends and misidentifications.
+     - A star that really moves by $D$ sits at the new level on every plate of the window.
+     - A neighbour picked up on some plates gives both levels at once, alternating from plate to
+       plate, and usually also outside the window.
+- `verdict()` turns these into one class per star. `scripts/vet_plot.py` draws residuals by series.
+
+**Fields where the 99% quantile is exceeded.**
+- 22 unflagged stars have $S_{\rm clean}$ above their field's 99% quantile.
+- The field maxima reach 172 (f350p60), 55 (f100p20) and 51 (f005p60).
+
+**Verdicts for the top 40 unflagged:**
+
+| class | n | what it is |
+|---|---|---|
+| blend / misidentification: two levels | 12 | includes the top two by $S$ (172, 55): a second population 1.5–3 mag brighter on some plates of some series, often across decades |
+| too few detections per series (brightenings) | 6 | ≤ 3 detections per series in the window, so not testable |
+| fade carried by non-detections | 6 | detections in the window sit at the baseline, and the deep-plate detection fraction is normal ($|z|<1.4$); see below |
+| single series | 6 | shift seen by one telescope only |
+| series-inconsistent | 2 | |
+| multi-series consistent | 8 | see below |
+
+**Why the series test alone is not enough.**
+- The f285p15 brightening of 2.2 mag in 1917–19 passes the series test: two series, p = 0.51,
+  neighbours flat.
+- It is nevertheless a blend: on b and mf plates taken days apart the star reads 13.2 or 11.2.
+  - The window catches the years in which those two series dominate.
+- The two-level test is what catches it.
+
+**Fades carried by non-detections.**
+- Typical case: 157578829, $D=+3.7$ mag in 1917–33, $S=151$.
+- These come from plates that, according to the null and the selection function, should have
+  detected the star.
+- But the same series' deep plates *outside* the window detect it equally rarely.
+- So the selection function is miscalibrated for these stars. It is not a fade.
+
+**Multi-series consistent (8).** Visual check in `figures/search/fig_vetting.png`.
+- **YZ Cep** (1:155573923).
+  - All 6 series agree in sign.
+  - Amplitudes are heterogeneous (+0.40 to +1.08 mag, homogeneity p ≈ 0), so the dip may depend on
+    each series' passband.
+  - Deep-plate detection deficit z = −34.
+  - This is what a real event looks like in these tests.
+- **3:157265429** (f005p60; RA 5.4837, Dec +59.4969; B ≈ 13.1).
+  - Smooth dimming from about 1925, minimum near 1933 at about +0.35 mag, recovered by about 1940.
+  - +0.26 ± 0.02 mag in the 1929–37 window, seen by 5 series (4 individually at > 2σ,
+    homogeneity p = 0.35).
+  - Neighbours flat ($-0.01\pm0.01$); deep-plate detection fraction normal.
+  - **The best new candidate:** a small, decade-long, YZ Cep-like dimming.
+  - No joint-model run on f005p60 yet.
+- **8:149583472** (f320p50; RA 320.6116, Dec +50.3991).
+  - Gradual fade of about 0.2 mag over 1945–53, back at the baseline after the gap.
+  - +0.15 ± 0.02 mag over 3 series (p = 0.04).
+  - Caution: the window ends where most series end (the 1953 gap), so a late-series calibration
+    drift is possible.
+- **3:157854983** (f005p60, B = 10.0).
+  - +0.17 ± 0.02 mag in 1923–27, 3 series.
+  - Mostly carried by the ay series, which exists only in those years. Weak.
+- **6:127122013** (f330p30). +0.17 mag in 1941–45; see the earlier section.
+- **Not credible:**
+  - 4:105899253: the mf series reads 1 mag brighter in 1950–53 while the others stay at the
+    baseline. Another mf two-level case, which the rule-based verdict misses because the shift is
+    below 0.7 mag.
+  - 12:157797356 (+0.05) and 7:132568914 (−0.07): long, tiny, and of no interest.
+
+**Lesson.**
+- At the top of the real-data list, the learned null finds mostly the photometric pipeline's
+  failure modes: blends, the selection function, series composition.
+- Each failure mode has a cheap, data-only test. After those tests, one new physical candidate
+  stands out (3:157265429).
+- Next: run the joint model on f005p60; check 157265429 on Gaia/2MASS for a close neighbour; look
+  at DASCH cutouts of the 1930s plates.
