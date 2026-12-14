@@ -536,3 +536,55 @@ its own stars; this is an empirical null, fine for within-field ranks.
 
 **The weaker f320p50 candidate** is not robust. It is consistent with the end-of-series drift
 caveat.
+
+## v4: a learned shared-level variance $g_W$ (2026-12-15, 06:30–07:20 JST)
+
+**Goal:** have the model predict, per masked window, the shared-offset sd $g_W$ that the
+empirical recalibration estimates per cell.
+
+**Three attempts.**
+1. **Second-order marginal (joint training).**
+   - Objective: $\log\int\mathcal N(\epsilon;0,g^2)e^{\sum_b\ell_b(\epsilon)}d\epsilon\approx\sum_b\ell_b(0)+\frac{g^2A^2}{2(1+g^2C)}-\tfrac12\log(1+g^2C)$,
+     with $A,C$ from forward-over-forward autodiff through the Gauss–Hermite bin predictive.
+   - Exact as $g\to0$ and accurate where it was checked.
+   - **But unbounded as an objective:** where the summed curvature is not negative, $C$ is
+     clipped to 0 and the bonus $\tfrac12 g^2A^2$ is free. The model found this within 500 steps
+     (validation NLL −58 nats/row).
+2. **Adaptive Gauss–Hermite (joint training).**
+   - One Newton step gives the posterior mode and width; K = 5 nodes there, reweighted by
+     prior/proposal.
+   - Matches a 3001-point grid to < 10⁻⁴ nats on v3's predictions, at 1.6× the cost.
+   - **Diverged** (training NLL 58 at step 1000): censored bins make $\ell(\epsilon)$ one-sided, so
+     the Newton step overshoots onto the steep side.
+   - Lesson: a quadrature that is exact for the current model can still be broken by a model that
+     is trained through it.
+3. **Frozen trunk, head-only fit of the Newton shift (adopted).**
+   - $\hat\epsilon=A/C$ (with $C\ge1$) is distributed as $\mathcal N(0,g^2+1/C)$ under the null;
+     minimise $-\log\mathcal N(\hat\epsilon;0,g_W^2+1/C)$.
+   - The inputs carry no gradient, and every parameter except a 64→64→1 MLP on the masked star
+     token is frozen.
+   - The loss is bounded in $g$, the per-bin predictive cannot change, and it costs 0.12 s/step.
+   - At search: $S=\min\big(S,\hat D^2/2(\sigma_D^2+g_W^2)\big)$.
+
+**Held-out calibration of the training-type masks** (multi-span, 25% one-sided), fraction of samples
+above the χ²₁ 5/1/0.1% points:
+- after 3000 steps: 5.3% / 1.4% / 0.5%
+- with $g=0$: 12.4% at the 1% point
+
+**Held-out search windows (v4, no per-field correction):**
+
+| window | P(2S>3.84) | P(2S>6.63) | P(2S>10.83) | median $g_W$ |
+|---|---|---|---|---|
+| span | 0.043 | 0.012 | 0.003 | 0.010 |
+| head (≤ 60% of rows hidden) | 0.064 | 0.019 | 0.006 | 0.011–0.012 |
+| tail (≤ 60% of rows hidden) | 0.149 | 0.067 | 0.028 | 0.010–0.020 |
+
+**Span windows are calibrated with no empirical correction.** Without the leak and without
+recalibration, this is the first such model.
+- $g_W$ barely depends on span length (0.0102–0.0104), which suggests the shared term is mostly
+  the star's level, not slow wander.
+
+**Tail windows are still too wide.**
+- The learned $g$ (0.015–0.020) is about 1.5× too small against the empirical 0.018–0.029.
+- The windows that hide the last 10–20% of rows isolate the 1970–89 plate series, whose
+  photometric offsets the training masks (75% short spans) rarely isolate.
