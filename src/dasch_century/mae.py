@@ -31,6 +31,8 @@ calibrated null.
 Usage:
   python -m dasch_century.mae build <table.parquet> <fit_prefix>         -> <fit_prefix>_mae.npz
   python -m dasch_century.mae train <out_prefix> <field_mae.npz> [...]   -> <out_prefix>_params.pkl, _log.csv, _val.csv
+  python -m dasch_century.mae analyze <out_prefix> <n> <mae.npz x n> <noise.json x n>
+                                       -> _analysis.csv (MAE vs GP vs null per val star), _embeddings.npz
 """
 import json
 import pickle
@@ -453,6 +455,55 @@ def train(out_prefix, paths, steps=4000, B=16, lr=1e-3, seed=0, eval_every=250):
     return params, data
 
 
+@jax.jit
+def _embed_step(params, bt):
+    B = bt["valid"].shape[0]
+    zb, zs = encode(params, bt, jnp.zeros((B, NB), bool))
+    nb = jax.ops.segment_sum(bt["valid"].reshape(-1).astype(jnp.float32),
+                             (jnp.arange(B)[:, None] * NB + bt["bin"]).reshape(-1), num_segments=B * NB).reshape(B, NB)
+    occ = (nb > 0).astype(jnp.float32)[..., None]
+    return jnp.concatenate([zs, (zb * occ).sum(1) / jnp.maximum(occ.sum(1), 1.0)], -1)
+
+
+def embeddings(params, data, B=16):
+    """Star embedding: [star-token state, mean of occupied bin states], nothing masked."""
+    out = []
+    for s in range(0, data.N, B):
+        bi = np.arange(s, min(s + B, data.N))
+        bt = {k: jnp.asarray(v) for k, v in data.batch(bi).items()}
+        out.append(np.asarray(_embed_step(params, bt)))
+    return np.concatenate(out)
+
+
+def analyze(out_prefix, paths, kernels):
+    """Validation stars: per-star masked-NLL gain over the null for the MAE and the GP baseline, against the
+    star's variability; embeddings of all stars. kernels: list of noise.json paths, one per field."""
+    jax.config.update("jax_enable_x64", False)
+    data = Data(paths)
+    _, va = split(data)
+    params = load_params(f"{out_prefix}_params.pkl")
+    kps = {}
+    for k, path in enumerate(kernels):
+        with open(path) as f:
+            kps[k] = {kk: v for kk, v in json.load(f).items() if kk in ("A_s", "l_s", "A_l", "l_l")}
+    ev = evaluate(params, data, va).merge(evaluate_gp(data, va, kps)[["star", "lp_gp"]], on="star")
+    ev["name"], ev["field"] = data.names[ev.star], data.field[ev.star]
+    ev["log_s"] = data.star["s_log_s"][ev.star]
+    ev["b"] = data.star["s_b"][ev.star]
+    for m in ("mae", "gp"):
+        ev[f"gain_{m}"] = (ev[f"lp_{m}"] - ev.lp_null) / ev.n_masked
+    ev.to_csv(f"{out_prefix}_analysis.csv", index=False)
+    tot = lambda m: (ev[f"lp_{m}"].sum() - ev.lp_null.sum()) / ev.n_masked.sum()
+    print(f"val stars {len(ev)}: gain over null [nats/plate]  MAE {tot('mae'):+.4f}   GP {tot('gp'):+.4f}")
+    ev["s_q"] = pd.qcut(ev.log_s, 4, labels=["s Q1 (quietest)", "s Q2", "s Q3", "s Q4 (most variable)"])
+    print(ev.groupby("s_q", observed=True)[["gain_mae", "gain_gp"]].median().round(4).to_string())
+    print(f"MAE beats GP on {np.mean(ev.gain_mae > ev.gain_gp):.0%} of val stars")
+    E = embeddings(params, data)
+    np.savez(f"{out_prefix}_embeddings.npz", E=E, names=data.names, field=data.field,
+             log_s=data.star["s_log_s"], b=data.star["s_b"], refmag=data.star["s_refmag"])
+    return ev
+
+
 if __name__ == "__main__":
     cmd, *a = sys.argv[1:]
     if cmd == "build":
@@ -460,3 +511,6 @@ if __name__ == "__main__":
     elif cmd == "train":
         jax.config.update("jax_enable_x64", False)    # train in float32 (hiermodel switches x64 on at import)
         train(a[0], a[1:])
+    elif cmd == "analyze":                             # analyze <out_prefix> <n_fields> <mae.npz>... <noise.json>...
+        n = int(a[1])
+        analyze(a[0], a[2:2 + n], a[2 + n:2 + 2 * n])
