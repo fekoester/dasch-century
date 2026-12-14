@@ -95,7 +95,10 @@ def field_arrays(df, d, meta, p):
 class Data:
     """Several fields concatenated; star j of the dataset knows its field (for the selection globals)."""
 
-    def __init__(self, paths):
+    LEAKY = (3, 4, 5)      # star_features columns fitted on all rows (log_s, b, beta): they see hidden events
+
+    def __init__(self, paths, noleak=False):
+        self.noleak = noleak
         parts = [p if isinstance(p, dict) else dict(np.load(p, allow_pickle=False)) for p in paths]
         self.rows = {k: np.concatenate([q[k] for q in parts]) for k in parts[0] if k.startswith("r_")}
         self.star = {k: np.concatenate([q[k] for q in parts]) for k in parts[0] if k.startswith("s_")}
@@ -113,7 +116,7 @@ class Data:
 
     def star_features(self, idx):
         s = self.star
-        return np.column_stack([
+        f = np.column_stack([
             s["s_a"][idx] - s["s_lim_med"][idx],          # brightness relative to the typical plate limit
             (s["s_refmag"][idx] - 12.0) / 2.0,
             s["s_color"][idx],
@@ -122,6 +125,9 @@ class Data:
             s["s_beta"][idx] / 2.0,
             np.log(self.n[idx]) / 8.0,
         ]).astype(np.float32)
+        if self.noleak:
+            f[:, list(self.LEAKY)] = 0.0
+        return f
 
     def batch(self, idx):
         """Padded (B, R) arrays for stars idx; R is the smallest bucket that fits."""
@@ -554,8 +560,10 @@ def _eval_step(params, bt, mk):
     return lp, n, lp0
 
 
-def train(out_prefix, paths, steps=4000, B=16, lr=1e-3, seed=0, eval_every=250, val_fields=None):
-    data = Data(paths)
+def train(out_prefix, paths, steps=4000, B=16, lr=1e-3, seed=0, eval_every=250, val_fields=None, noleak=False):
+    """noleak: zero the star-level features fitted on all rows (excess scatter, slope, beta), so the model has to
+    infer a star's variability from the visible bins (a hidden event cannot inflate it)."""
+    data = Data(paths, noleak=noleak)
     tr, va = split(data, seed=seed, val_fields=val_fields)
     print(f"{data.N} stars ({len(tr)} train / {len(va)} val), {data.n.sum()} rows; config {CFG}", flush=True)
     params = init_params(jax.random.PRNGKey(seed))
@@ -618,11 +626,11 @@ def embeddings(params, data, B=16):
     return np.concatenate(out)
 
 
-def analyze(out_prefix, paths, kernels, val_fields=None):
+def analyze(out_prefix, paths, kernels, val_fields=None, noleak=False):
     """Validation stars: per-star masked-NLL gain over the null for the MAE and the GP baseline, against the
     star's variability; embeddings of all stars. kernels: list of noise.json paths, one per field."""
     jax.config.update("jax_enable_x64", False)
-    data = Data(paths)
+    data = Data(paths, noleak=noleak)
     _, va = split(data, val_fields=val_fields)
     params = load_params(f"{out_prefix}_params.pkl")
     kps = {}
@@ -659,12 +667,13 @@ if __name__ == "__main__":
     ap.add_argument("--eval-every", type=int, default=250)
     ap.add_argument("--val-fields", default="", help="comma-separated field indices held out for validation")
     ap.add_argument("--kernels", nargs="*", default=[], help="noise.json per field (analyze)")
+    ap.add_argument("--noleak", action="store_true", help="no star-level features fitted on all rows")
     o = ap.parse_args()
     vf = [int(x) for x in o.val_fields.split(",") if x != ""]
     if o.cmd == "build":
         build_field(o.args[0], o.args[1])
     elif o.cmd == "train":
         jax.config.update("jax_enable_x64", False)    # train in float32 (hiermodel switches x64 on at import)
-        train(o.args[0], o.args[1:], steps=o.steps, eval_every=o.eval_every, val_fields=vf)
+        train(o.args[0], o.args[1:], steps=o.steps, eval_every=o.eval_every, val_fields=vf, noleak=o.noleak)
     else:
-        analyze(o.args[0], o.args[1:], o.kernels, val_fields=vf)
+        analyze(o.args[0], o.args[1:], o.kernels, val_fields=vf, noleak=o.noleak)

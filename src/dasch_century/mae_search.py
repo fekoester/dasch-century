@@ -267,13 +267,14 @@ def main():
     ap.add_argument("--n", type=int, default=100)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--shape", default="box", choices=["box", "ramp", "asym", "periodic"])
+    ap.add_argument("--noleak", action="store_true", help="model trained with mae train --noleak")
     o = ap.parse_args()
     if o.cmd == "inject":
         inject_field(o.args[0], o.args[1], o.args[2], n_inj=o.n, seed=o.seed, shape=o.shape)
         return
     jax.config.update("jax_enable_x64", False)
     params = mae.load_params(o.args[0])
-    data = mae.Data(o.args[2:])
+    data = mae.Data(o.args[2:], noleak=o.noleak)
     idx = np.arange(data.N)
     if o.fields:
         idx = idx[np.isin(data.field, [int(x) for x in o.fields.split(",")])]
