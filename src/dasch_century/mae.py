@@ -164,6 +164,7 @@ def row_features(bt):
 
 
 TAIL_FRAC = 0.0           # probability of a one-sided (head or tail) mask instead of spans; set by train --tail-frac
+JITTER = (0.0, 0.0)       # sd of per-sample level [mag] and slope [mag/century] jitter of mu0; train --jitter
 
 
 def span_mask(rng, nonempty):
@@ -595,7 +596,14 @@ def train(out_prefix, paths, steps=4000, B=16, lr=1e-3, seed=0, eval_every=250, 
     log, k, t0, run = [], 0, time.time(), []
     while k < steps:
         for bi in batches(data, tr, B, rng):
-            bt = {kk: jnp.asarray(v) for kk, v in data.batch(bi).items()}
+            raw = data.batch(bi)
+            if JITTER[0] > 0 or JITTER[1] > 0:
+                # level / slope jitter of the null: the model has to re-estimate the star's level and slope
+                # from the visible bins instead of trusting mu0, whose a_i, b_i were fitted with hidden rows
+                e0, e1 = rng.normal(0, JITTER[0], len(bi)), rng.normal(0, JITTER[1], len(bi))
+                raw["mu0"] = raw["mu0"] + ((e0[:, None] + e1[:, None] * (raw["year"] - 1940.0) / 100.0)
+                                           * raw["valid"]).astype(np.float32)
+            bt = {kk: jnp.asarray(v) for kk, v in raw.items()}
             mk = jnp.asarray(masks_for(data, bi, rng))
             params, state, l = step(params, state, bt, mk)
             run.append(float(l))
@@ -683,6 +691,7 @@ if __name__ == "__main__":
     ap.add_argument("--kernels", nargs="*", default=[], help="noise.json per field (analyze)")
     ap.add_argument("--noleak", action="store_true", help="no star-level features fitted on all rows")
     ap.add_argument("--tail-frac", type=float, default=0.0, help="fraction of one-sided (head/tail) training masks")
+    ap.add_argument("--jitter", default="0,0", help="sd of level [mag], slope [mag/century] jitter of mu0 in training")
     o = ap.parse_args()
     vf = [int(x) for x in o.val_fields.split(",") if x != ""]
     if o.cmd == "build":
@@ -690,6 +699,7 @@ if __name__ == "__main__":
     elif o.cmd == "train":
         jax.config.update("jax_enable_x64", False)    # train in float32 (hiermodel switches x64 on at import)
         TAIL_FRAC = o.tail_frac
+        JITTER = tuple(float(x) for x in o.jitter.split(","))
         train(o.args[0], o.args[1:], steps=o.steps, eval_every=o.eval_every, val_fields=vf, noleak=o.noleak)
     else:
         analyze(o.args[0], o.args[1:], o.kernels, val_fields=vf, noleak=o.noleak)
