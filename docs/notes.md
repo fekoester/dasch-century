@@ -409,3 +409,68 @@ model had only been run on the four other fields.
 - **The rest:** a fade carried by non-detections, a two-level blend, and a single-series shift.
 - 157602401 and 157265429 both dip around 1936. They are 28′ apart, and neither one's neighbours
   move, so this is not one shared systematic.
+
+## v3: jitter removes the μ0 leak but exposes a shared-level term (2026-12-15, 05:15 JST)
+
+v3 configuration:
+- `--noleak --tail-frac 0.25 --jitter 0.3,0.3`
+- 12k steps
+- head/tail ("ends") windows at search time
+
+Training validation gain at the end: −0.0020 nats/row. This is not comparable with v1/v2, whose
+validation masks had no tails and whose null was in-sample.
+
+**YZ Cep, 1925–41 window.** v1 gives $S=27.6$, $D=0.50$; v3 gives $S=312$ ($S_{\rm cal}\approx250$),
+$D=0.75\pm0.03$.
+- The hierarchical null gives $S=606$ on the same window, and the level change relative to the
+  surrounding years is about 0.8 mag.
+- The μ0 jitter did what it was meant to. The model now estimates the star's level from the visible
+  bins, so the leaked $a_i,b_i$ no longer absorb the event.
+- The head window 1885–1925 also stands out ($D=-0.55$, $S_{\rm cal}\approx150$): the star was
+  brighter before the dip than after it.
+
+**Calibration problem.** Held-out real stars, fraction of windows with $2S$ above the χ²₁ 5/1/0.1%
+points:
+
+| model | span | head | tail |
+|---|---|---|---|
+| v1 | 0.048 / 0.014 / 0.004 | – | – |
+| v2 noleak | 0.047 / 0.014 / 0.004 | – | – |
+| v3 raw | 0.059 / 0.019 / 0.006 | 0.47 / 0.39 / 0.32 | 0.51 / 0.41 / 0.33 |
+| v3 recalibrated per field | 0.047 / 0.014 / 0.004 | 0.066 / 0.026 / 0.009 | 0.091 / 0.041 / 0.017 |
+
+Raw v3 spans are anticonservative only at long $L$: at the 1% level, 1.4% for L ≤ 2 bins but 7.2%
+for L = 32–40.
+
+**Why.**
+- The head predicts *independent* per-bin offsets, $x_b\sim\mathcal N(o_b,u_b^2)$.
+- Without the leak, the star's long-term level over the hidden stretch is uncertain, and that
+  uncertainty is *shared* by all hidden bins.
+- The factorised predictive counts it once per bin, so a single fitted $D$ over $n$ bins collects
+  roughly $n$ times the evidence it should.
+- In v1/v2 the leaked μ0 already carried the level, so the problem was invisible. **The leak and
+  the calibration were the same thing.**
+
+**Empirical-Bayes fix** (`mae_search.recal_table` / `recalibrate`, `scripts/recal.py`).
+- Per calibration cell (span windows by $L$; head/tail windows by the decile of rows hidden, at most
+  60% as in training) model the null as $\hat D\sim\mathcal N(m,\sigma_D^2+g^2)$.
+  - $m$ and $g$ are set on the field's real held-out stars so that the median of the pull is the
+    χ²₁ median.
+- Then $S_{\rm cal}=\min\big(S,(\hat D-m)^2/2(\sigma_D^2+g^2)\big)$: the Laplace form of the
+  likelihood ratio with the shared variance added.
+  - The Laplace form is checked: $S$ and $\tfrac12(\hat D/\sigma_D)^2$ agree to a median log-ratio
+    of 0.000, interquartile range 0.006.
+- Fitted $g$: 0 for every v1/v2 cell; 0.005–0.009 mag for v3 spans with $L\ge16$; 0.006–0.029 mag
+  for head/tail windows.
+- **$g$ depends on the field.**
+  - Calibrating on f110p35 and testing on f330p30 is calibrated (span 0.041 / 0.011 / 0.003).
+  - The reverse direction is not (tail 2.4% at the 0.1% level).
+  - So the cells are fitted per field; the per-field 99% thresholds are set per field anyway.
+- The head/tail windows keep heavier-than-χ² tails after recalibration. That is plausibly real:
+  long-term trends of real stars.
+
+**The proper fix** is a shared-offset (rank-1) term in the predictive:
+$x_b=o_b+\epsilon+\eta_b$, with $\epsilon\sim\mathcal N(0,g_W^2)$ predicted by the model per
+masked stretch.
+- Train with nested quadrature over $\epsilon$ outside and $x_b$ inside.
+- At search time, marginalise $\epsilon$ under the null instead of maximising over it.

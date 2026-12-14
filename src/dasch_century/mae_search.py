@@ -22,6 +22,7 @@ Usage:
          <out>_truth.csv, <out>_mae.npz (star parameters refitted, as in joint.main), <out>_joint.csv
 """
 import argparse
+import os
 import time
 from functools import partial
 
@@ -251,6 +252,59 @@ def calibration(W):
     return {f"P(2S>{q:.2f})": float(np.mean(t > q)) for q in chi2.isf([0.05, 0.01, 0.001], 1)}
 
 
+MAX_FRAC = 0.6      # head/tail windows hiding more of the star's rows than the training masks did are dropped
+FRAC_BINS = np.array([0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6])
+CHI2_1_MEDIAN = 0.45494
+
+
+def _recal_keys(W):
+    """Calibration cell of each window: span windows by length L; head/tail windows by kind and by the decile
+    of the star's rows they hide (their length in bins says little: the stars' coverage differs)."""
+    W = W.copy()
+    ends = W.kind.values != "span"
+    tot = W[ends].groupby("star").n_rows.max()
+    W["frac"] = W.n_rows / W.star.map(tot) if ends.any() else np.nan
+    fb = np.digitize(W.frac.fillna(0).values, FRAC_BINS[1:-1])
+    W["cell"] = np.where(ends, W.kind.astype(str) + "_f" + fb.astype(str), "span_L" + W.L.astype(str))
+    keep = ~ends | (W.frac.values <= MAX_FRAC)
+    return W[keep]
+
+
+def recal_table(R):
+    """Empirical-Bayes correction of the factorised predictive. The MAE head gives independent offsets per bin,
+    so a level error shared by all hidden bins (the unknown long-term level of the star, which a model without
+    the leaked mu0 must extrapolate) is counted as independent per bin, and fitting one D to many bins turns it
+    into a large S. Model the null as D_hat ~ N(m, sD^2 + g^2) per calibration cell; m (bias) and g^2 (shared
+    level variance) are set on reference windows (real held-out stars) so that the median of
+    (D_hat - m)^2 / (sD^2 + g^2) is the chi2_1 median."""
+    R = _recal_keys(R)
+    R = R[np.isfinite(R.sD.values) & (R.sD.values > 0)]
+    out = []
+    for c, g in R.groupby("cell"):
+        m = float(np.median(g.D))
+        d2, s2 = (g.D.values - m) ** 2, g.sD.values ** 2
+        lo, hi = 0.0, 1.0
+        if np.median(d2 / s2) <= CHI2_1_MEDIAN:
+            hi = 0.0
+        for _ in range(60):
+            mid = 0.5 * (lo + hi)
+            lo, hi = (mid, hi) if np.median(d2 / (s2 + mid ** 2)) > CHI2_1_MEDIAN else (lo, mid)
+        out.append(dict(cell=c, n=len(g), m=m, g=0.5 * (lo + hi), med_sD=float(np.median(g.sD))))
+    return pd.DataFrame(out)
+
+
+def recalibrate(W, T):
+    """S_cal = min(S, (D - m)^2 / (2 (sD^2 + g^2))): the Laplace form of the likelihood ratio with the shared level
+    variance g^2 added (equal to S where g = 0 and the quadratic approximation holds). Windows without a
+    curvature (D at the grid edge) keep the bound (D - m)^2 / (2 g^2). Keeps the raw S as S_raw."""
+    W = _recal_keys(W)
+    t = T.set_index("cell")
+    m, g = W.cell.map(t.m).fillna(0.0).values, W.cell.map(t.g).fillna(0.0).values
+    sD = np.nan_to_num(W.sD.values, nan=0.0)
+    q = (W.D.values - m) ** 2 / (2 * np.maximum(sD ** 2 + g ** 2, 1e-12))
+    return W.assign(S_raw=W.S.values, S=np.minimum(W.S.values, q))
+
+
 def inject_field(table, prefix, out, n_inj=100, seed=0, depth_range=(0.1, 1.5), dur_range=(0.5, 20.0), shape="box"):
     """Box injections into a fitted field, star parameters refitted on the injected table (as joint.main),
     then the MAE arrays and the joint fit of the injected field, so both searches see identical data."""
@@ -274,7 +328,7 @@ def inject_field(table, prefix, out, n_inj=100, seed=0, depth_range=(0.1, 1.5), 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["search", "inject"])
+    ap.add_argument("cmd", choices=["search", "inject", "recal"])
     ap.add_argument("args", nargs="+")
     ap.add_argument("--fields", default="", help="search only these field indices (default all)")
     ap.add_argument("--stars", default="", help="file with star names (one per line) to search")
@@ -286,6 +340,22 @@ def main():
     o = ap.parse_args()
     if o.cmd == "inject":
         inject_field(o.args[0], o.args[1], o.args[2], n_inj=o.n, seed=o.seed, shape=o.shape)
+        return
+    if o.cmd == "recal":
+        # recal <reference_prefix> <out_tag> <prefix>...: cells fitted on <reference_prefix>_windows.parquet;
+        # writes <dir>/<out_tag><name>_{windows.parquet,stars.csv} for each <dir>/<name> prefix
+        T = recal_table(pd.read_parquet(f"{o.args[0]}_windows.parquet"))
+        print(T.round(4).to_string())
+        for pre in o.args[2:]:
+            d, nm = os.path.split(pre)
+            W = recalibrate(pd.read_parquet(f"{pre}_windows.parquet"), T)
+            old = pd.read_csv(f"{pre}_stars.csv").set_index("star")
+            best = W.loc[W.groupby("star").S.idxmax()].rename(columns={"S": "S_max"}).reset_index(drop=True)
+            best["log_s"], best["refmag"] = best.star.map(old.log_s).values, best.star.map(old.refmag).values
+            best["flag"] = flags(best)
+            W.drop(columns=["cell"]).to_parquet(os.path.join(d, f"{o.args[1]}{nm}_windows.parquet"))
+            best.drop(columns=["cell"]).to_csv(os.path.join(d, f"{o.args[1]}{nm}_stars.csv"), index=False)
+            print(nm, calibration(W))
         return
     jax.config.update("jax_enable_x64", False)
     params = mae.load_params(o.args[0])
