@@ -72,11 +72,14 @@ src/dasch_century/
   events.py      # censored matched-filter event scan + injection-recovery
   noise.py       # lagged residual covariance -> drift kernel used in the depth errors
   joint.py       # joint event + null profile fit, exact edge posteriors, calibrated depth errors
+  mae.py         # likelihood-native masked autoencoder (learned null) + EP Gaussian-process baselines
+  mae_search.py  # anomaly search with the MAE as learned null: windowed shift test, injection-recovery
 scripts/
   run_field.sh   # pull -> prep -> fit -> scan for one field
   exploration/   # first-contact scripts (API smoke test, KIC 8462852 slopes)
 results/         # small summary tables (CSV)
 docs/notes.md    # running research log
+docs/mae.md      # MAE design, results and learned-null search
 ```
 
 ## Quickstart

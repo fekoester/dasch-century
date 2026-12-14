@@ -54,14 +54,15 @@ def scan(p, d, N, years, use_censored=True):
 
 
 def inject(df, stars, rng, depth_range=(1.0, 2.5), dur_range=(12, 20), year_range=(1895, 1975),
-           Delta=0.0, w=0.0):
+           Delta=0.0, w=0.0, log_uniform=False):
     """Box dimmings into `stars` (Liu 2026 grid by default). Returns modified copy and truth.
 
     Detection of the dimmed star follows the selection function of the fitted model:
     P(detected | m) = 1 - Phi((m - lim - Delta)/w), w = 0 being a hard cut at the limit.
     A detected point with m > lim - 0.5 is flagged CTL (censored at lim - 0.5), as in prep.py.
     Rows that were CTL before injection have no magnitude; m ~ U(lim - 0.5, lim) is drawn for them.
-    Non-detections stay non-detections (a dimmed star is not easier to see)."""
+    Non-detections stay non-detections (a dimmed star is not easier to see).
+    log_uniform: draw depth and duration log-uniformly in their ranges (for completeness curves)."""
     df = df.copy()
     truth = []
 
@@ -71,7 +72,10 @@ def inject(df, stars, rng, depth_range=(1.0, 2.5), dur_range=(12, 20), year_rang
         return rng.uniform(size=len(m)) > norm.cdf((m - lim - Delta) / w)
 
     for s in stars:
-        D, T = rng.uniform(*depth_range), rng.uniform(*dur_range)
+        if log_uniform:
+            D, T = np.exp(rng.uniform(*np.log(depth_range))), np.exp(rng.uniform(*np.log(dur_range)))
+        else:
+            D, T = rng.uniform(*depth_range), rng.uniform(*dur_range)
         t0 = rng.uniform(year_range[0], year_range[1] - T)
         sel = (df.star == s) & (df.year >= t0) & (df.year < t0 + T)
         good = sel & (df.cens == 0)

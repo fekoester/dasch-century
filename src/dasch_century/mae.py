@@ -61,11 +61,20 @@ CFG = dict(d=64, heads=4, layers=4, mlp=4, n_fourier=16)
 # ==============================================================================================
 # data
 def build_field(table, prefix):
-    """Per-row inputs and likelihood ingredients for one fitted field, flat with per-star offsets."""
+    """Per-row inputs and likelihood ingredients for one fitted field -> {prefix}_mae.npz."""
     df = hm.select_rows(pd.read_parquet(table))
     d, meta = hm.build_data(df)
     raw = np.load(f"{prefix}_params.npz")
     p = {k: jnp.asarray(raw[k]) for k in raw.files}
+    out = field_arrays(df, d, meta, p)
+    np.savez(f"{prefix}_mae.npz", **out)
+    print(f"{prefix}_mae.npz: {meta['N']} stars, {out['off'][-1]} rows")
+    return out
+
+
+def field_arrays(df, d, meta, p):
+    """Per-row inputs and likelihood ingredients for one fitted field, flat with per-star offsets
+    (rows sorted by star, then time). Usable in memory, e.g. for an injected copy of a field."""
     mu0, var0 = (np.asarray(x) for x in hm.mu_sigma(p, d))
     eta = np.asarray(hm.dropout_logits(p, d))
     a, b = (np.asarray(x) for x in hm.constrained(p, d))
@@ -79,18 +88,15 @@ def build_field(table, prefix):
     star = dict(a=a, b=b, refmag=meta["refmag"], color=meta["color"], log_s=np.asarray(p["log_s"]),
                 beta=np.asarray(p["beta"]), lim_med=lim_med)
     glob = np.array([float(p["Delta"]), float(p["log_w"]), float(jax.nn.log_sigmoid(p["epsc_logit"]))])
-    out = dict(off=off, stars=meta["stars"].astype(str), glob=glob,
-               **{f"r_{k}": v for k, v in rows.items()}, **{f"s_{k}": v for k, v in star.items()})
-    np.savez(f"{prefix}_mae.npz", **out)
-    print(f"{prefix}_mae.npz: {meta['N']} stars, {off[-1]} rows")
-    return out
+    return dict(off=off, stars=meta["stars"].astype(str), glob=glob,
+                **{f"r_{k}": v for k, v in rows.items()}, **{f"s_{k}": v for k, v in star.items()})
 
 
 class Data:
     """Several fields concatenated; star j of the dataset knows its field (for the selection globals)."""
 
     def __init__(self, paths):
-        parts = [dict(np.load(p, allow_pickle=False)) for p in paths]
+        parts = [p if isinstance(p, dict) else dict(np.load(p, allow_pickle=False)) for p in paths]
         self.rows = {k: np.concatenate([q[k] for q in parts]) for k in parts[0] if k.startswith("r_")}
         self.star = {k: np.concatenate([q[k] for q in parts]) for k in parts[0] if k.startswith("s_")}
         offs, base = [], 0
@@ -221,8 +227,8 @@ def time_features(n_fourier):
     return jnp.asarray(np.concatenate([np.sin(ang), np.cos(ang)], 1), jnp.float32)
 
 
-def encode(params, bt, binmask, cfg=CFG):
-    """Returns (B, NB, d) bin states and (B, d) star state. binmask: (B, NB) True = hidden."""
+def bin_tokens(params, bt, binmask, cfg=CFG):
+    """(B, NB, d) input tokens before masking and position, from the visible rows; and (B, d) star token."""
     B, R = bt["valid"].shape
     d = cfg["d"]
     hidden_row = jnp.take_along_axis(binmask, bt["bin"], 1)
@@ -235,10 +241,15 @@ def encode(params, bt, binmask, cfg=CFG):
     n = jax.ops.segment_sum(vis.reshape(-1).astype(jnp.float32), seg, num_segments=B * NB).reshape(B, NB)
     tok = _lin(params["bin_in"], jnp.concatenate([S / jnp.maximum(n, 1)[..., None], jnp.log1p(n)[..., None]], -1))
     tok = jnp.where((n > 0)[..., None], tok, params["emb_empty"])
+    return tok, _lin(params["star_in"], bt["star"])
+
+
+def transformer(params, tok, cls, binmask, cfg=CFG):
+    """Mask, add position, run the transformer. tok (B, NB, d), cls (B, d), binmask (B, NB) True = hidden.
+    A visible bin's token does not depend on the mask, so tokens can be computed once and re-masked."""
     tok = jnp.where(binmask[..., None], params["emb_mask"], tok)
     tok = tok + _lin(params["time"], time_features(cfg["n_fourier"]))[None]
-    cls = _lin(params["star_in"], bt["star"])[:, None]
-    x = jnp.concatenate([cls, tok], 1)
+    x = jnp.concatenate([cls[:, None], tok], 1)
     for lp in params["layers"]:
         x = x + _attn(lp, _ln(lp["ln1"], x), cfg["heads"])
         x = x + _lin(lp["f2"], jax.nn.gelu(_lin(lp["f1"], _ln(lp["ln2"], x))))
@@ -246,10 +257,20 @@ def encode(params, bt, binmask, cfg=CFG):
     return x[:, 1:], x[:, 0]
 
 
+def heads(params, zb):
+    o, ru, rw = jnp.moveaxis(_lin(params["head"], zb), -1, 0)
+    return o, jax.nn.softplus(ru) + 0.005, jax.nn.softplus(rw)
+
+
+def encode(params, bt, binmask, cfg=CFG):
+    """Returns (B, NB, d) bin states and (B, d) star state. binmask: (B, NB) True = hidden."""
+    tok, cls = bin_tokens(params, bt, binmask, cfg)
+    return transformer(params, tok, cls, binmask, cfg)
+
+
 def predict(params, bt, binmask, cfg=CFG):
     zb, zs = encode(params, bt, binmask, cfg)
-    o, ru, rw = jnp.moveaxis(_lin(params["head"], zb), -1, 0)
-    return o, jax.nn.softplus(ru) + 0.005, jax.nn.softplus(rw), zs
+    return (*heads(params, zb), zs)
 
 
 GH_Z, GH_W = (jnp.asarray(v, jnp.float32) for v in np.polynomial.hermite.hermgauss(GH_K))

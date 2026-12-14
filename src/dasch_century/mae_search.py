@@ -1,0 +1,250 @@
+"""Anomaly search with the MAE as a learned null.
+
+For a star and a window W of L half-year bins, hide W, let the MAE predict the hidden bins' offsets
+(o_b, u_b, w_b) from the rest of the light curve, and fit one free shift D on top:
+
+    l_W(D) = sum_{b in W} log Int N(x; o_b + D, u_b^2) prod_{r in b} p(row_r | mu0_r + x, var0_r + w_b^2) dx
+    S_W    = max_D l_W(D) - l_W(0)
+
+This is the joint fit's likelihood-ratio test (joint.py) with the parametric null replaced by the learned
+one, which knows the star's own variability. For a fixed window, 2 S_W ~ chi2_1 if the learned predictive
+is calibrated. The star statistic is S_max = max_W S_W, calibrated empirically on a field's stars.
+
+Windows: L in LENGTHS bins (0.5-20 yr, the span range seen in training), stride L/2. Integrals by
+Gauss-Hermite as in training; D on a coarse grid [-3, 5] mag, then a fine grid around the maximum.
+
+Usage:
+  python -m dasch_century.mae_search search <params.pkl> <out_prefix> <field_mae.npz>... [--fields i,j]
+      -> <out_prefix>_windows.parquet (every window), <out_prefix>_stars.csv (best window per star)
+  python -m dasch_century.mae_search inject <table> <fit_prefix> <out_prefix> [--n 100] [--seed 0]
+      -> injected copy of a fitted field (log-uniform depth 0.1-1.5 mag, duration 0.5-20 yr):
+         <out>_truth.csv, <out>_mae.npz (star parameters refitted, as in joint.main), <out>_joint.csv
+"""
+import argparse
+import time
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pandas as pd
+
+from . import events as ev
+from . import hiermodel as hm
+from . import joint
+from . import mae
+
+NB, BIN, T_LO = mae.NB, mae.BIN, mae.T_LO
+LENGTHS = (1, 2, 4, 8, 16, 32, 40)
+D_COARSE = np.linspace(-3.0, 5.0, 41).astype(np.float32)   # 0.2 mag; index 15 is D = 0
+I0 = 15
+D_FINE = np.linspace(-0.2, 0.2, 21).astype(np.float32)     # 0.02 mag around the coarse maximum
+SLOTS = 1 << 15                                            # window x row slots per scoring call
+WPRED = 64                                                 # windows per transformer call
+ROWK = ("mu0", "var0", "eta", "m", "e", "good", "ctl", "lim")
+
+
+def stride(L):
+    return max(1, L // 2)
+
+
+def windows(bins):
+    """(L, start_bin, r0, r1) for every window with at least one row; bins sorted per row."""
+    out = []
+    for L in LENGTHS:
+        for s in range(0, NB - L + 1, stride(L)):
+            r0, r1 = np.searchsorted(bins, s), np.searchsorted(bins, s + L)
+            if r1 > r0:
+                out.append((L, s, r0, r1))
+    return np.array(out, dtype=np.int64)
+
+
+@jax.jit
+def _tokens(params, bt):
+    return mae.bin_tokens(params, bt, jnp.zeros(bt["valid"].shape[:1] + (NB,), bool))
+
+
+@jax.jit
+def _predict(params, tok, cls, masks):
+    W = masks.shape[0]
+    zb, _ = mae.transformer(params, jnp.broadcast_to(tok, (W,) + tok.shape[1:]),
+                            jnp.broadcast_to(cls, (W,) + cls.shape[1:]), masks)
+    return mae.heads(params, zb)
+
+
+@jax.jit
+def _score(rows, valid, ob, ub, wb, onehot, Dg, glob):
+    """l_W(D) - l_W(D_ref) per window, with D_ref the last column of Dg.
+    rows: dict of (W, R) row arrays, padded with copies of real rows; valid (W, R); ob/ub/wb (W, R) per-row
+    predictions; onehot (W, R, L) local bin; Dg (W, nD)."""
+    shift = (ob[..., None, None] + np.sqrt(2.0) * ub[..., None, None] * mae.GH_Z[:, None]
+             + Dg[:, None, None, :])                                                  # (W, R, K, nD)
+    x = {k: rows[k][..., None, None] for k in ROWK}
+    ll = hm.row_terms(x["mu0"] + shift, x["var0"] + wb[..., None, None] ** 2, x["eta"], x["m"], x["e"],
+                      x["good"], x["ctl"], x["lim"], glob[0], glob[1], glob[2])
+    ll = jnp.where(valid[..., None, None], ll, 0.0)        # padding must not reach the sum (0 * -inf = nan)
+    Lk = jnp.einsum("wrl,wrkd->wlkd", onehot, ll)                                     # per bin
+    lp = jax.scipy.special.logsumexp(Lk + jnp.log(mae.GH_W / np.sqrt(np.pi))[:, None], axis=2)
+    return (lp - lp[..., -1:]).sum(1)                                                 # (W, nD)
+
+
+def _bucket(n):
+    return 1 << max(4, int(np.ceil(np.log2(max(n, 1)))))
+
+
+def search_star(params, data, i):
+    """All windows of star i: L, t0, t1, n_rows, n_good, S, D, sD."""
+    bt = {k: jnp.asarray(v) for k, v in data.batch([i]).items()}
+    tok, cls = _tokens(params, bt)
+    sl = slice(data.start[i], data.start[i] + data.n[i])
+    bins = data.bin_of_row[sl]
+    rows = {k: data.rows["r_" + k][sl] for k in ROWK}
+    glob = jnp.asarray(data.glob[i], jnp.float32)
+    win = windows(bins)
+    nw = len(win)
+    masks = np.zeros((nw, NB), bool)
+    for k, (L, s, _, _) in enumerate(win):
+        masks[k, s:s + L] = True
+    O, U, Wd = (np.zeros((nw, NB), np.float32) for _ in range(3))
+    for c in range(0, nw, WPRED):
+        mk = np.zeros((WPRED, NB), bool)
+        mk[:min(WPRED, nw - c)] = masks[c:c + WPRED]
+        o, u, w = (np.asarray(v) for v in _predict(params, tok, cls, jnp.asarray(mk)))
+        n_ = min(WPRED, nw - c)
+        O[c:c + n_], U[c:c + n_], Wd[c:c + n_] = o[:n_], u[:n_], w[:n_]
+
+    S, D, sD = np.zeros(nw), np.zeros(nw), np.zeros(nw)
+    for L in LENGTHS:
+        ks = np.flatnonzero(win[:, 0] == L)
+        if len(ks) == 0:
+            continue
+        R = _bucket((win[ks, 3] - win[ks, 2]).max())
+        Wc = max(1, SLOTS // R)
+        for c in range(0, len(ks), Wc):
+            kk = ks[c:c + Wc]
+            n_ = len(kk)
+            kp = np.concatenate([kk, np.repeat(kk[-1:], Wc - n_)])                    # pad by repetition
+            idx = win[kp, 2][:, None] + np.arange(R)[None]
+            valid = idx < win[kp, 3][:, None]
+            idx = np.minimum(idx, win[kp, 3][:, None] - 1)                            # pad with real rows
+            g = {k: jnp.asarray(v[idx].astype(np.float32 if v.dtype != bool else bool)) for k, v in rows.items()}
+            vj = jnp.asarray(valid)
+            rb = bins[idx]
+            loc = np.clip(rb - win[kp, 1][:, None], 0, L - 1)
+            onehot = jnp.asarray((np.eye(L, dtype=np.float32)[loc] * valid[..., None]))
+            pick = lambda A: jnp.asarray(A[kp[:, None], rb])
+            ob, ub, wb = pick(O), pick(U), pick(Wd)
+            coarse = np.asarray(_score(g, vj, ob, ub, wb, onehot, jnp.asarray(np.tile(D_COARSE, (Wc, 1))), glob))
+            coarse = coarse - coarse[:, I0:I0 + 1]
+            Dc = D_COARSE[np.argmax(coarse, 1)]
+            Dg = np.concatenate([Dc[:, None] + D_FINE[None], np.zeros((Wc, 1), np.float32)], 1)
+            fine = np.asarray(_score(g, vj, ob, ub, wb, onehot, jnp.asarray(Dg), glob))[:, :-1]
+            j = np.clip(np.argmax(fine, 1), 1, len(D_FINE) - 2)
+            r = np.arange(Wc)
+            f0, f1, f2 = fine[r, j - 1], fine[r, j], fine[r, j + 1]
+            h = D_FINE[1] - D_FINE[0]
+            curv = (f0 - 2 * f1 + f2) / h ** 2
+            off = np.where(curv < 0, 0.5 * h * (f0 - f2) / np.where(curv < 0, f0 - 2 * f1 + f2, 1), 0.0)
+            off = np.clip(off, -h, h)
+            Dh = Dg[r, j] + off
+            # parabola value at the clipped offset (the closed-form peak diverges where l(D) is flat, e.g. at
+            # large D once the star is below every plate limit)
+            Sm = np.maximum(f1 + off * (f2 - f0) / (2 * h) + 0.5 * np.minimum(curv, 0) * off ** 2, f1)
+            S[kk], D[kk] = np.maximum(Sm, 0)[:n_], Dh[:n_]
+            sD[kk] = np.where(curv < 0, 1 / np.sqrt(np.maximum(-curv, 1e-12)), np.nan)[:n_]
+    cg = np.concatenate([[0], np.cumsum(rows["good"])])
+    good = cg[win[:, 3]] - cg[win[:, 2]]
+    return pd.DataFrame(dict(L=win[:, 0], t0=T_LO + BIN * win[:, 1], t1=T_LO + BIN * (win[:, 1] + win[:, 0]),
+                             n_rows=win[:, 3] - win[:, 2], n_good=good, S=S, D=D, sD=sD))
+
+
+def search(params, data, idx, out_prefix=None, verbose=True):
+    t0, parts = time.time(), []
+    for c, i in enumerate(idx):
+        w = search_star(params, data, i)
+        w.insert(0, "star", data.names[i])
+        w.insert(1, "field", data.field[i])
+        parts.append(w)
+        if verbose and ((c + 1) % 25 == 0 or c + 1 == len(idx)):
+            print(f"  searched {c + 1}/{len(idx)} stars  {time.time() - t0:.0f}s", flush=True)
+    W = pd.concat(parts, ignore_index=True)
+    best = W.loc[W.groupby("star").S.idxmax()].rename(columns={"S": "S_max"}).reset_index(drop=True)
+    j = [list(data.names).index(s) for s in best.star]
+    best["log_s"] = data.star["s_log_s"][j]
+    best["refmag"] = data.star["s_refmag"][j]
+    best["flag"] = flags(best)
+    if out_prefix:
+        W.to_parquet(f"{out_prefix}_windows.parquet", index=False)
+        best.to_csv(f"{out_prefix}_stars.csv", index=False)
+    return W, best
+
+
+def flags(b):
+    """Quality flags for a best window: 'vanish' (D at the grid edge: below every plate limit, a lower limit),
+    'nodet' (no good detection in the window: the evidence is non-detections only), 'bright' (refmag < 9:
+    saturation / deblending losses in the DASCH photometry), 'late' (window inside 1970-1990, the sparse
+    late plate series)."""
+    f = np.where(b.D >= D_COARSE[-1], "vanish,", "")
+    f = np.char.add(f, np.where(b.n_good == 0, "nodet,", ""))
+    f = np.char.add(f, np.where(b.refmag < 9.0, "bright,", ""))
+    f = np.char.add(f, np.where(b.t0 >= 1970.0, "late,", ""))
+    return pd.Series(f, index=b.index).str.rstrip(",")
+
+
+def calibration(W):
+    """Fraction of windows above chi2_1 quantiles of 2S: ~0.05 / 0.01 / 0.001 if the learned null is
+    calibrated and anomalies are rare."""
+    from scipy.stats import chi2
+    t = 2 * W.S.values
+    return {f"P(2S>{q:.2f})": float(np.mean(t > q)) for q in chi2.isf([0.05, 0.01, 0.001], 1)}
+
+
+def inject_field(table, prefix, out, n_inj=100, seed=0, depth_range=(0.1, 1.5), dur_range=(0.5, 20.0)):
+    """Box injections into a fitted field, star parameters refitted on the injected table (as joint.main),
+    then the MAE arrays and the joint fit of the injected field, so both searches see identical data."""
+    df, d, meta, p = ev.load_fit(prefix, table)
+    rng = np.random.default_rng(seed)
+    stars = rng.choice(meta["stars"], size=min(n_inj, meta["N"]), replace=False)
+    dfi, truth = ev.inject(df, stars, rng, depth_range=depth_range, dur_range=dur_range, log_uniform=True,
+                           **ev.selection(p))
+    truth["t1_true"] = truth.t0_true + truth.T_true
+    truth.to_csv(f"{out}_truth.csv", index=False)
+    di, mi = hm.build_data(dfi)
+    p2 = hm.fit(p, di, mi["scale"], iters=400, only=ev.STAR_KEYS, verbose=False)
+    arr = mae.field_arrays(dfi, di, mi, p2)
+    np.savez(f"{out}_mae.npz", **arr)
+    print(f"{out}_mae.npz: {len(arr['stars'])} stars; {len(truth)} injected", flush=True)
+    kp = joint.noise_kernel(df, d, p, prefix)
+    res = joint.run(dfi, di, mi, p2, kp)
+    res.to_csv(f"{out}_joint.csv", index=False)
+    return truth, res
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("cmd", choices=["search", "inject"])
+    ap.add_argument("args", nargs="+")
+    ap.add_argument("--fields", default="", help="search only these field indices (default all)")
+    ap.add_argument("--stars", default="", help="file with star names (one per line) to search")
+    ap.add_argument("--n", type=int, default=100)
+    ap.add_argument("--seed", type=int, default=0)
+    o = ap.parse_args()
+    if o.cmd == "inject":
+        inject_field(o.args[0], o.args[1], o.args[2], n_inj=o.n, seed=o.seed)
+        return
+    jax.config.update("jax_enable_x64", False)
+    params = mae.load_params(o.args[0])
+    data = mae.Data(o.args[2:])
+    idx = np.arange(data.N)
+    if o.fields:
+        idx = idx[np.isin(data.field, [int(x) for x in o.fields.split(",")])]
+    if o.stars:
+        names = set(open(o.stars).read().split())
+        idx = idx[[n.split(":", 1)[1] in names for n in data.names[idx]]]
+    print(f"searching {len(idx)} stars", flush=True)
+    W, best = search(params, data, idx, o.args[1])
+    print(calibration(W))
+    print(best.sort_values("S_max", ascending=False).head(15).round(3).to_string())
+
+
+if __name__ == "__main__":
+    main()
