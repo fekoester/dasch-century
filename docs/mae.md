@@ -156,6 +156,52 @@ There, structure is non-stationary: episodes, ramps and season-dependent behavio
 exponential kernel cannot represent. In Q2 the MAE is slightly worse than both the null and GP-ML.
 That is the price of a learned prior on stars with nothing to learn.
 
+## Learned-null anomaly search (`mae_search.py`)
+
+For a window $W$ of $L$ half-year bins ($L\in\{1,2,4,8,16,32,40\}$, stride $L/2$), hide $W$, predict
+$(o_b,u_b,w_b)$ for its bins and fit one shift:
+$$\ell_W(D)=\sum_{b\in W}\log\!\int\!\mathcal N(x;o_b+D,u_b^2)\prod_{r\in b}p(\text{row}_r\,|\,\mu^0_r+x,\sigma^2_r+w_b^2)\,dx,
+\qquad S_W=\max_D\ell_W(D)-\ell_W(0).$$
+$D$ is maximised on a 0.2-mag grid over $[-3,5]$, refined on a 0.02-mag grid, with
+$\sigma_D=(-\ell'')^{-1/2}$. The star statistic is $S_{\max}=\max_W S_W$. Bin tokens are computed once
+per star and re-masked per window, at about 2 s per star on 4 CPUs.
+
+**Calibration (418 held-out stars, 218k windows).** $P(2S_W>\chi^2_{1,q})$ is
+0.048 / 0.014 / 0.0038 for $q=0.05/0.01/0.001$. The bulk is calibrated. The tail is heavier for longer
+windows, which carry real variability plus systematics.
+
+**Injection–recovery (identical data for both methods).**
+- **Setup:** 180 boxes in the two held-out fields; depth 0.1–1.5 mag and duration 0.5–20 yr,
+  log-uniform; detection via the fitted selection function.
+- **Refit:** star parameters are refitted on the injected table, so the event leaks into
+  $a_i,b_i,\delta_{i,s}$ exactly as a real one would.
+- **Thresholds** come from each method's statistic on the field's real stars.
+
+| at the 99% field threshold | MAE $S_{\max}$ | joint $\Lambda$ |
+|---|---|---|
+| all 180 | 50% | 47% |
+| ≥ 10 detections in the window (107) | 77% | 76% |
+| < 10 detections (73; gaps, sparse eras) | 11% | 5% |
+| depth 0.1–0.2 / 0.2–0.4 / 0.4–0.8 / 0.8–1.5 mag (≥ 10 det.) | 32 / 81 / 90 / 96% | 23 / 84 / 93 / 91% |
+| at the field-max threshold, all | **46%** | 32% |
+
+- For boxes, the shape the joint fit is built for, the learned null matches it.
+- It is better at the strictest threshold. The joint fit's field maximum is set by a genuinely
+  variable star (f110p35, $s_i\approx1.6$ mag, $\Lambda=146$). The MAE expects that star's
+  behaviour ($S_{\max}=22.7$), so its null tail is lighter.
+- Localisation is about the same: the best window overlaps the truth for 94% of MAE detections
+  and 100% of joint detections.
+
+**Candidates in the held-out fields** (`results/search_heldout_stars.csv`).
+- Rank correlation with $\Lambda_{\rm joint}$ is 0.60.
+- **Late plates:** 6 of the top 15 windows are in 1973–1989.
+- **A plate zero-point error:** in f330p30, 10 of the 11 stars with a 1%-level hit in the
+  1980.5 window are *brightened*. That sign coherence across unrelated stars is the signature of
+  a plate systematic.
+- **Bright-star losses:** a 7.5-mag star has no detections 1889–1897 on plates reaching 13 mag.
+- **Flags:** `vanish`, `nodet`, `bright` and `late` are set per star. A coherence veto across a
+  field's stars is the next step.
+
 ## Known caveats
 
 - **Leak into the null.** $\mu^0$ uses the star's $a_i,b_i,\delta_{i,s}$, fitted on all rows

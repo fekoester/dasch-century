@@ -17,6 +17,7 @@ plt.rcParams.update({"axes.spines.top": False, "axes.spines.right": False, "axes
                      "grid.color": GRID, "axes.edgecolor": INK2, "axes.labelcolor": INK2,
                      "xtick.color": INK2, "ytick.color": INK2, "font.size": 9, "figure.dpi": 150})
 QS = {"95%": 0.95, "99%": 0.99, "max": 1.0}
+N_DENSE = 10            # injections with fewer good detections in the window before injection are unobservable
 
 
 def bare(s):
@@ -61,6 +62,10 @@ def summary(inj):
               f"(MAE only {np.sum(a & ~b)}, joint only {np.sum(b & ~a)})")
     print(f"  localised (best window overlaps truth | detected at 99%): MAE {inj.loc[inj['det_mae_99%'], 'loc_mae'].mean():.0%}"
           f"  joint {inj.loc[inj['det_joint_99%'], 'loc_joint'].mean():.0%}")
+    d = inj.n_good_in >= N_DENSE
+    for lab, sub in ((f">= {N_DENSE} detections in window", inj[d]), (f"< {N_DENSE} (unobservable)", inj[~d])):
+        print(f"  {lab}: n={len(sub)}  MAE {sub['det_mae_99%'].mean():.0%}  joint {sub['det_joint_99%'].mean():.0%}")
+    inj = inj[d].copy()
     inj["Dbin"] = pd.cut(inj.D_true, [0.1, 0.2, 0.4, 0.8, 1.5])
     inj["Tbin"] = pd.cut(inj.T_true, [0.5, 2, 5, 10, 20])
     for b in ("Dbin", "Tbin"):
@@ -84,9 +89,10 @@ def figure(W, real, inj, out):
     ax.set_title("Calibration of the learned null (held-out fields)")
     ax.legend(fontsize=8)
 
-    for ax, var, bins, lab in ((axs[1], "D_true", [0.1, 0.2, 0.3, 0.45, 0.7, 1.0, 1.5], "injected depth [mag]"),
-                               (axs[2], "T_true", [0.5, 1, 2, 4, 8, 14, 20], "injected duration [yr]")):
-        g = inj.groupby(pd.cut(inj[var], bins), observed=False)
+    dense = inj[inj.n_good_in >= N_DENSE]
+    for ax, var, bins, lab in ((axs[1], "D_true", [0.1, 0.15, 0.25, 0.4, 0.7, 1.5], "injected depth [mag]"),
+                               (axs[2], "T_true", [0.5, 1.2, 3, 7, 20], "injected duration [yr]")):
+        g = dense.groupby(pd.cut(dense[var], bins), observed=False)
         xm = np.sqrt(np.array(bins[:-1]) * np.array(bins[1:]))
         for m, c, name in (("joint", ORANGE, "joint box fit (Lambda)"), ("mae", BLUE, "MAE learned null (S_max)")):
             ax.plot(xm, g[f"det_{m}_99%"].mean(), "o-", color=c, ms=4, lw=1.6, label=name)
@@ -94,9 +100,11 @@ def figure(W, real, inj, out):
         ax.set_ylim(-0.03, 1.03)
         ax.set_xlabel(lab)
         ax.set_ylabel("completeness at the field's 99% threshold")
-        ax.legend(fontsize=8, loc="lower right")
-    axs[1].set_title("Injection-recovery vs depth")
-    axs[2].set_title("Injection-recovery vs duration")
+        for xi, ni in zip(xm, g.size()):
+            ax.annotate(f"n={ni}", (xi, 0.0), ha="center", va="bottom", fontsize=7, color=INK2)
+        ax.legend(fontsize=8, loc="center right")
+    axs[1].set_title(f"Injection-recovery vs depth ({len(dense)} injections\nwith >= {N_DENSE} detections in the window)")
+    axs[2].set_title(f"Injection-recovery vs duration (same {len(dense)})")
     fig.savefig(f"{out}/fig_search.png")
     print("written", f"{out}/fig_search.png")
 
