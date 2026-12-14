@@ -29,5 +29,38 @@
    with a plate term (plate-wide failures) and a star term (source splitting, blends).
 3. Fit 2 never converged: the objective kept falling while |grad| grew. Cause: the hierarchical-MAP
    funnel. For a series with few plates, tau_s -> 0 with z_p = zeta_s makes the log prior go to +inf.
-   Fix: proper log-normal priors on every hyper-scale.
-4. Compute: 2.36M rows; one L-BFGS step takes about 0.4 s on 4 CPU threads (JAX, float64).
+   Log-normal hyperpriors do NOT fix it: the gain is ~ n_p |log tau|, linear and multiplied by the
+   plate count, against a quadratic prior, so log tau* ~ log tau0 - 0.25 n_p. Fix: **fixed hyper-scales**
+   (series means are still learned). Proper treatment later: marginalise (VI/HMC).
+4. The detection factor matters. Delta (limit offset) only appears in censored terms, and each one
+   prefers Delta -> -inf. The good rows must carry log[1 - Phi((m - lim - Delta)/w)] (selection on
+   the observed magnitude). That term pins Delta (fitted: +0.01 to +0.02 mag, w ~ 0.21 mag).
+5. CLOSE_TO_LIMITING detections of stars about 2 mag *below* the plate limit are false matches.
+   Treating them as genuine near-limit detections gave rows with probability 1e-6 that dominated
+   the fit. A "contamination" weight eps + (1-eps)Phi <= 1 is NOT normalised, so eps -> 1 makes
+   every CTL row free. Fix: one categorical outcome per (star, plate):
+   q_drop = pi, q_fake = eps(1-pi), q_real = (1-eps)(1-pi). Fitted eps ~ 0.2-0.3%.
+6. Catalog entries with almost no detections (6 good out of 5,297 plates: source splitting) drift
+   (log s -> 46). Require >= 100 good detections per star. Also drop non-detections on plates
+   whose limit is more than 1.5 mag brighter than the star (Phi ~ 1, no information): about -40% rows.
+7. L-BFGS was slow because of the centred parametrisation: the series means (zeta, kappa, gamma,
+   alpha_bar) had gradients 10-100x larger than everything else. Switching to non-centred
+   (z_p = zeta_s + dz_p), plus preconditioning series parameters by 1/sqrt(n_series) and globals
+   by 1/sqrt(n_rows): converged (|g| < 0.1) in about 1000 iterations, and -log p improved by 8k nats.
+8. **Star x series offsets** delta_{i,s} ~ N(0, 0.12^2). Residual blocks per (star, series) had
+   0.125 mag rms against 0.020 expected (chi2/dof = 26): stars respond differently to each
+   emulsion and series. Adding them improved log p by about 15,400 nats, and the **slope
+   significances became calibrated**: z_b median +0.19, robust sd 0.96 (was 7.1). The b_i error
+   marginalises delta exactly (Schur complement per (i, s) block).
+   Trade-off: an event that spans most of one series' lifetime can be absorbed into delta_{i,s}.
+9. Compute: about 1.8M rows after selection, about 0.4 s per L-BFGS step on 4 CPU threads (JAX, float64).
+
+## Event scan and injection-recovery (first numbers, 117-star subsample)
+- Censored box matched filter, Lambda = max over (t0, T, D) of the window log-likelihood gain.
+- 30 injections on Liu's grid (1.0-2.5 mag, 12-20 yr, 1895-1975): 29/30 recovered above the
+  *maximum* Lambda of the non-injected stars. Liu 2026 reports 43-59%. The two setups are not
+  directly comparable: Liu worked at 218k-star scale with a review-list threshold, in crowded
+  plane fields, with non-box shapes.
+- Recovered parameters: median |dt0| = 0.4 yr, dT = -0.4 yr, dD = -0.14 mag.
+- 59% of the in-window good detections become censored after injection, so most of the signal is
+  in the censored rows (a detections-only ablation is in events.py).
