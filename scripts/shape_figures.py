@@ -73,7 +73,8 @@ def main():
         c = f"det_{mp}"
         if c in D:
             print(f"{name}: only-MAE / only-joint per shape:",
-                  {t: (int((g[c] & ~g.det_joint).sum()), int((~g[c] & g.det_joint).sum())) for t, g in D.groupby("tag")})
+                  {t: (int((g[c].astype(bool) & ~g.det_joint).sum()), int((~g[c].astype(bool) & g.det_joint).sum()))
+                   for t, g in D[D[c].notna()].groupby("tag")})
 
     fig, axs = plt.subplots(1, len(SHAPES), figsize=(13, 3.6), constrained_layout=True, sharey=True)
     bins = [0.1, 0.15, 0.25, 0.4, 0.7, 1.5]
