@@ -220,8 +220,20 @@ q = 0.05 / 0.01 / 0.001.
 - **The cause:** the star token carries $\log s_i$, $b_i$ and $\beta_i$, which are fitted on all
   rows. The event inflates $s_i$ to 0.34 mag, and the MAE reads this as "a very variable star".
 - **Remedy under test (v2, `--noleak`):** retrain with those inputs zeroed.
-- **Remaining leak:** $\mu^0$ itself still contains $a_i,b_i,\delta_{i,s}$ fitted with the event.
-  That is why both nulls find $D\approx0.5$ against the joint fit's 1.08.
+- **Correction (03:05): the star token is not the main cause.** The leak-free v2 predicts an even
+  broader $u=0.43$ for this window, with the same $S=27.3$ (and $D=0.63$).
+- **The real leak is $\mu^0$.** Relative to $\mu^0$, YZ Cep's *visible* bins sit at
+  $-0.24\ldots-0.31$ mag (1885–1924) and $-0.21$ (1941–53): $a_i$ is dragged about 0.25 mag faint
+  by the star's own dip.
+  - The MAE still predicts $o\approx0$. In training, $\mu^0$ was always fitted *with* the hidden
+    rows, so the visible level never disagreed with it, and the model learned to trust $\mu^0$.
+  - So the window is tested against a contaminated baseline: $D\approx0.5$–0.6, against about 0.8
+    relative to the surrounding level and 1.08 in the joint fit, which refits $a,b$.
+- **Remedy under test (v3):** per-sample level and slope jitter of $\mu^0$ in training
+  ($\epsilon_0\sim\mathcal N(0,0.3^2)$ mag, $\epsilon_1\sim\mathcal N(0,0.3^2)$ mag/century).
+  - The model must then re-estimate level and slope from the visible bins, which makes the leaked
+    $a_i,b_i$ irrelevant at test time.
+  - v3 also has `--noleak` and `--tail-frac 0.25`.
 
 **Boyajian's star (KIC 8462852).**
 - No episodic event: $S_{\max}=2.75$, all windows $|D|<0.16$ mag.
