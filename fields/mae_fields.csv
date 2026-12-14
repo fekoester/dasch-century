@@ -1,0 +1,14 @@
+name,ra,dec,radius_arcsec,maglim,gal_b,purpose
+field_kic846,301.5644,44.45685,1800,14.0,6.6,null calibration (KIC 8462852)
+field_yzcep,334.50508,57.28811,1800,13.5,-0.4,positive control (YZ Cep)
+f350p60,350,60,1800,14.0,-0.9,MAE training (plane)
+f100p20,100,20,2700,14.0,6.6,MAE training
+f005p60,5,60,2700,14.0,-2.6,MAE training (plane)
+f285p15,285,15,2700,14.0,4.9,MAE training
+f045p45,45,45,2700,14.0,-12.1,MAE training
+f330p30,330,30,2700,14.0,-19.7,MAE training
+f110p35,110,35,2700,14.0,20.6,MAE training
+f320p50,320,50,2700,14.0,0.2,MAE training (plane)
+f270p60,270,60,2700,14.0,29.6,MAE training
+f255p40,255,40,2700,14.0,37.7,MAE training
+f020p30,20,30,2700,14.0,-32.5,MAE training (high latitude)
