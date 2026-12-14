@@ -378,3 +378,34 @@ Completeness at the field's 99% threshold, for injections with ≥ 10 detections
   - The joint fit instead compares against a straight-line null.
   - v3's one-sided (tail) masks train exactly this situation. The `--ends` head/tail windows test
     it at search time.
+
+## Cross-check of the survivors with the joint model (2026-12-15, 04:50 JST)
+
+Joint event + null fits on f005p60 (344 stars) and f320p50 (178 stars). Before this, the joint
+model had only been run on the four other fields.
+
+**3:157265429 (f005p60) is confirmed.**
+- $\Lambda_{\rm joint}=125.5$: rank 3 of 344, field 99% quantile 75.8.
+- $D=0.26\pm0.03$ mag over 1928.9–1937.9.
+- This is the same depth and epoch as the MAE window ($+0.26\pm0.02$ by series). Two different
+  nulls, a parametric line and a learned sequence model, find the same event.
+
+**8:149583472 (f320p50): weaker support.**
+- $\Lambda=65.4$: rank 5 of 178, field 99% quantile 74.5.
+- $D=0.16\pm0.03$ over 1944.8–1958.5.
+- Still possibly the end-of-series drift.
+
+**The joint fit's own top of f005p60**, vetted the same way
+(`results/search_f005p60_jointtop_vetting.csv`):
+- **157602401** ($\Lambda=130$).
+  - +0.30 mag in 1935.6–1937.3, 4 series all at > 2σ (p = 0.68), neighbours flat.
+  - Real, but a very red star (colour 2.2, B = 12.3), so most likely a semi-regular red giant.
+  - The MAE gives this window a low score (best $S$ = 8.8, rank 48).
+  - That is the learned null doing its job: dips of this size are normal for stars like this one.
+    A parametric null cannot know that.
+- **157671535** ($\Lambda=141$).
+  - −0.14 mag over 1934–45.
+  - 4 of 5 series agree, but the amplitudes are heterogeneous (rh −0.32, p < 10⁻³): marginal.
+- **The rest:** a fade carried by non-detections, a two-level blend, and a single-series shift.
+- 157602401 and 157265429 both dip around 1936. They are 28′ apart, and neither one's neighbours
+  move, so this is not one shared systematic.
