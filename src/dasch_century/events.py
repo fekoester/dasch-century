@@ -19,6 +19,7 @@ import sys
 import jax.numpy as jnp
 import numpy as np
 import pandas as pd
+from scipy.stats import norm
 
 from . import hiermodel as hm
 
@@ -52,28 +53,52 @@ def scan(p, d, N, years, use_censored=True):
     return pd.DataFrame(out, columns=["Lambda", "t0", "T", "D", "nrows"])
 
 
-def inject(df, stars, rng, depth_range=(1.0, 2.5), dur_range=(12, 20), year_range=(1895, 1975)):
-    """Box dimmings into `stars` (Liu 2026 grid by default). Returns modified copy and truth."""
+def inject(df, stars, rng, depth_range=(1.0, 2.5), dur_range=(12, 20), year_range=(1895, 1975),
+           Delta=0.0, w=0.0):
+    """Box dimmings into `stars` (Liu 2026 grid by default). Returns modified copy and truth.
+
+    Detection of the dimmed star follows the selection function of the fitted model:
+    P(detected | m) = 1 - Phi((m - lim - Delta)/w), w = 0 being a hard cut at the limit.
+    A detected point with m > lim - 0.5 is flagged CTL (censored at lim - 0.5), as in prep.py.
+    Rows that were CTL before injection have no magnitude; m ~ U(lim - 0.5, lim) is drawn for them.
+    Non-detections stay non-detections (a dimmed star is not easier to see)."""
     df = df.copy()
     truth = []
+
+    def detected(m, lim):
+        if w <= 0:
+            return m <= lim
+        return rng.uniform(size=len(m)) > norm.cdf((m - lim - Delta) / w)
+
     for s in stars:
         D, T = rng.uniform(*depth_range), rng.uniform(*dur_range)
         t0 = rng.uniform(year_range[0], year_range[1] - T)
         sel = (df.star == s) & (df.year >= t0) & (df.year < t0 + T)
         good = sel & (df.cens == 0)
-        m_new = df.loc[good, "m"] + D
-        lim = df.loc[good, "limiting_mag_local"]
-        now_cens = m_new > lim - hm.CTL_MARGIN
-        idx_c = m_new.index[now_cens]
-        df.loc[idx_c, "cens"] = 1
-        # beyond the limit -> non-detection (L = lim); within 0.5 mag -> CTL (L = lim - 0.5)
-        df.loc[idx_c, "L"] = np.where(m_new[now_cens] > lim[now_cens], lim[now_cens],
-                                      lim[now_cens] - hm.CTL_MARGIN)
-        df.loc[idx_c, ["m", "err"]] = np.nan
-        df.loc[m_new.index[~now_cens], "m"] = m_new[~now_cens]
+        ctl = sel & (df.cens == 1) & np.isclose(df.L, df.limiting_mag_local - hm.CTL_MARGIN)
+        idx = np.concatenate([df.index[good], df.index[ctl]])
+        lim = df.loc[idx, "limiting_mag_local"].values
+        m_old = np.concatenate([df.loc[good, "m"].values,
+                                df.loc[ctl, "limiting_mag_local"].values - hm.CTL_MARGIN * rng.uniform(size=int(ctl.sum()))])
+        m_new = m_old + D
+        det = detected(m_new, lim)
+        is_ctl = det & (m_new > lim - hm.CTL_MARGIN)
+        is_good = det & ~is_ctl
+        is_nd = ~det
+        df.loc[idx[is_good], "m"] = m_new[is_good]
+        df.loc[idx[~is_good], ["m", "err"]] = np.nan
+        df.loc[idx[~is_good], "cens"] = 1
+        df.loc[idx[is_ctl], "L"] = lim[is_ctl] - hm.CTL_MARGIN
+        df.loc[idx[is_nd], "L"] = lim[is_nd]
         truth.append(dict(star=s, D_true=D, T_true=T, t0_true=t0, n_in=int(sel.sum()),
-                          n_good_in=int(good.sum()), n_cens_new=int(now_cens.sum())))
+                          n_good_in=int(good.sum()), n_ctl_in=int(ctl.sum()), n_good_after=int(is_good.sum()),
+                          n_ctl_after=int(is_ctl.sum()), n_nd_new=int(is_nd.sum())))
     return df, pd.DataFrame(truth)
+
+
+def selection(p):
+    """Detection-threshold offset and width of a fitted model, for inject()."""
+    return dict(Delta=float(p["Delta"]), w=float(np.exp(p["log_w"])))
 
 
 def load_fit(prefix, table):
@@ -94,7 +119,7 @@ def main(table, prefix, n_inj=80, seed=0):
 
     rng = np.random.default_rng(seed)
     inj_stars = rng.choice(meta["stars"], size=min(n_inj, meta["N"]), replace=False)
-    dfi, truth = inject(df, inj_stars, rng)
+    dfi, truth = inject(df, inj_stars, rng, **selection(p))
     di, mi = hm.build_data(dfi)
     assert (mi["stars"] == meta["stars"]).all() and (mi["plates"] == meta["plates"]).all()
     print(f"refitting star-level parameters with {len(inj_stars)} injected stars (plates frozen) ...", flush=True)

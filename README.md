@@ -44,7 +44,22 @@ $$
 
 **Event scan** (`events.py`): a censored matched filter over box events
 $\Lambda_i=\max_{t_0,T,D}\sum_{p\in W}[\ell_{ip}(\mu_{ip}+D)-\ell_{ip}(\mu_{ip})]$, computed with
-cumulative sums. Includes injection–recovery that mimics the pipeline's censoring.
+cumulative sums. Includes injection–recovery whose detection of the dimmed star follows the fitted
+selection function (soft threshold at the plate limit, near-limit flags).
+
+**Joint event + null fit** (`joint.py`): per star, with the plates frozen, a profile likelihood ratio
+$\Lambda^{\rm joint}_i=\max_{\theta,D,e_0,e_1}\log p(\cdot\,|\,\text{event})-\max_\theta\log p(\cdot\,|\,\text{null})$
+for a box $\mu\to\mu+D\,\mathbb 1[e_0\le t<e_1]$. The star parameters $\theta$ are re-fitted with the
+event, so the null terms can no longer absorb it.
+- **Continuous parameters:** Levenberg–Marquardt on a Gauss–Newton Hessian through the per-row latents.
+- **Edges:** the likelihood is piecewise constant in the edges, so they are profiled exactly over the
+  star's inter-night intervals. The reported edge is the posterior mean, with posterior sd
+  $\sigma_e^2=\sum_k p_k(\bar t_k-\langle e\rangle)^2+\sum_k p_k w_k^2/12$.
+- **Depth error:** $\sigma_D^2=\sigma^2_{\rm sandwich}+\mathbf c^\top K\mathbf c+\sigma^2_{\rm edge}$.
+  - The sandwich $H^{-1}MH^{-1}$ uses per-row scores clustered by night.
+  - $K$ is the residual drift kernel fitted on the field by `noise.py`.
+  - $\mathbf c=[H_{\rm GN}^{-1}J_\mu^\top{\rm diag}(h_\mu)]_D$ is the linear response of $\hat D$ to a
+    magnitude shift of each row.
 
 ## Layout
 
@@ -55,6 +70,8 @@ src/dasch_century/
   baseline.py    # step-3 robust statistics (ensemble zero-points, slopes, change points)
   hiermodel.py   # hierarchical plate + star model with censoring and dropout (JAX)
   events.py      # censored matched-filter event scan + injection-recovery
+  noise.py       # lagged residual covariance -> drift kernel used in the depth errors
+  joint.py       # joint event + null profile fit, exact edge posteriors, calibrated depth errors
 scripts/
   run_field.sh   # pull -> prep -> fit -> scan for one field
   exploration/   # first-contact scripts (API smoke test, KIC 8462852 slopes)

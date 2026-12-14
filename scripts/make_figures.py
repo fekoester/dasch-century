@@ -8,6 +8,8 @@ Writes:
   fig3_selection.png         empirical vs modelled non-detection probability
   fig4_slope_calibration.png slope significance: baseline (no plate model) vs hierarchical model
   fig5_injection.png         injection-recovery (if <fit_prefix>_inj_seed0.csv exists)
+  fig6_joint.png             depth recovery, grid scan vs joint fit, and the joint detection statistic
+  fig7_errors.png            error calibration of the joint fit: depth pulls, durations, edge pulls
 """
 import os
 import sys
@@ -78,8 +80,7 @@ def fig1_lightcurve(df, d, meta, p, star_substr, out, window=None, fname="fig1_l
         plate_terms = dss_old - delta_old
         syst = plate_terms + x[4:4 + S][ser]
         a, b = x[0], x[1]
-        D, t0e, Te = x[4 + S], x[5 + S], 0.5 + 59.5 / (1 + np.exp(-x[6 + S]))
-        evt_curve = (D, t0e, Te)
+        evt_curve = (x[4 + S], x[5 + S], x[6 + S])          # D and the MAP edges (hard box)
     informative_nd = (~good) & (~ctl) & (lim > meta["refmag"][j] - 0.5)
 
     fig, axs = plt.subplots(2, 1, figsize=(11, 6.4), sharex=True, constrained_layout=True)
@@ -111,17 +112,26 @@ def fig1_lightcurve(df, d, meta, p, star_substr, out, window=None, fname="fig1_l
         ax.plot(tt, a + b * (tt - hm.T0) / 100, color=ORANGE, lw=2,
                 label=f"secular trend b = {b:+.3f} mag/century")
     else:
-        D, t0e, Te = evt_curve
-        box = 1 / (1 + np.exp(-(tt - t0e) / 0.25)) - 1 / (1 + np.exp(-(tt - t0e - Te) / 0.25))
+        D, e0, e1 = evt_curve
+        box = ((tt >= e0) & (tt < e1)).astype(float)
         ax.plot(tt, a + b * (tt - hm.T0) / 100 + D * box, color=ORANGE, lw=2,
                 label=f"joint fit: trend {b:+.3f} mag/cy + box event")
     ax.set_ylim(np.nanpercentile(corr, 99.5) + 0.15, np.nanpercentile(corr, 0.5) - 0.15)
     if window is not None:
-        t0, T, D, how = window
+        t0, T, D, how = window[:4]
         for a_ in axs:
             a_.axvspan(t0, t0 + T, color=ORANGE, alpha=0.12, lw=0, zorder=0)
-        ax.text(t0 + T / 2, 0.02, f"detected event ({how}): {t0:.1f}–{t0 + T:.1f}, ΔB = {D:+.2f} mag",
-                transform=ax.get_xaxis_transform(), ha="center", va="bottom", fontsize=8.5, color=INK)
+        if len(window) > 4:                       # joint fit: D +- eD, edges +- posterior sd
+            eD, et0, et1 = window[4:]
+            for a_ in axs:
+                for e, s_ in [(t0, et0), (t0 + T, et1)]:
+                    a_.axvspan(e - s_, e + s_, color=ORANGE, alpha=0.22, lw=0, zorder=0)
+            txt = (f"detected event ({how}): {t0:.1f} ± {et0:.1f} – {t0 + T:.1f} ± {et1:.1f}, "
+                   f"ΔB = {D:+.2f} ± {eD:.2f} mag")
+        else:
+            txt = f"detected event ({how}): {t0:.1f}–{t0 + T:.1f}, ΔB = {D:+.2f} mag"
+        ax.text(t0 + T / 2, 0.02, txt, transform=ax.get_xaxis_transform(), ha="center", va="bottom",
+                fontsize=8.5, color=INK)
     ax.set_ylabel("B, plate + series systematics removed")
     ax.set_title("After the hierarchical model: m − (z_p + k_p r + c_p χ + δ_i,series)"
                  + ("   [star terms from the joint event fit]" if evt_curve is not None else ""))
@@ -294,6 +304,61 @@ def fig6_joint(prefix, out):
     return True
 
 
+def fig7_errors(prefix, out):
+    """Error calibration of the joint fit on injections: depth pulls and edge/duration recovery,
+    before (v1: soft box, Laplace errors, coarse-grid edges) and after."""
+    fj, fo = f"{prefix}_joint_inj_seed0.csv", f"{prefix}_joint_inj_seed0_v1.csv"
+    if not (os.path.exists(fj) and os.path.exists(fo)):
+        return False
+    rn, ro = pd.read_csv(fj), pd.read_csv(fo)
+    if "et0" not in rn:
+        return False
+    zz = np.linspace(-6, 6, 400)
+    gauss = np.exp(-zz ** 2 / 2) / np.sqrt(2 * np.pi)
+    rsd = lambda x: 1.4826 * np.median(np.abs(x - np.median(x)))
+    fig, axs = plt.subplots(1, 3, figsize=(12, 3.9), constrained_layout=True)
+
+    ax = axs[0]
+    bins = np.linspace(-6, 6, 31)
+    zo, zn = ((ro.D - ro.D_true) / ro.eD).clip(-5.9, 5.9), ((rn.D - rn.D_true) / rn.eD).clip(-5.9, 5.9)
+    ax.hist(zo, bins=bins, density=True, color=CONTEXT, edgecolor="white", lw=0.6,
+            label=f"v1: Laplace (GN) error   robust sd {rsd(zo):.2f}")
+    ax.hist(zn, bins=bins, density=True, color=BLUE, edgecolor="white", lw=0.6, alpha=0.85,
+            label=f"v2: sandwich + drift + edges   robust sd {rsd(zn):.2f}")
+    ax.plot(zz, gauss, color=INK, lw=1.4, label="N(0, 1)")
+    ax.set_ylim(0, 0.62)
+    ax.set_xlabel("depth pull (D − D_true) / σ_D")
+    ax.set_title("Depth errors")
+    ax.legend(fontsize=7.5, loc="upper left")
+
+    ax = axs[1]
+    lim = [10, 22]
+    ax.plot(lim, lim, color=INK2, lw=1)
+    ax.scatter(ro.T_true, ro["T"], s=14, color=CONTEXT, lw=0, label=f"v1   median ΔT {np.median(ro['T'] - ro.T_true):+.2f} yr")
+    ax.errorbar(rn.T_true, rn["T"], yerr=rn.eT, fmt="o", ms=4, color=BLUE, mec="white", mew=0.6, elinewidth=0.8,
+                capsize=0, label=f"v2 ± posterior sd   median ΔT {np.median(rn['T'] - rn.T_true):+.2f} yr")
+    ax.set_xlim(*lim)
+    ax.set_ylim(4, 28)
+    ax.set_xlabel("injected duration T [yr]")
+    ax.set_ylabel("recovered duration [yr]")
+    ax.set_title("Durations")
+    ax.legend(fontsize=7.5, loc="upper left")
+
+    ax = axs[2]
+    z0 = ((rn.t0 - rn.t0_true) / rn.et0).clip(-5.9, 5.9)
+    z1 = ((rn.t1 - rn.t1_true) / rn.et1).clip(-5.9, 5.9)
+    ax.hist([z0, z1], bins=bins, density=True, color=[BLUE, AQUA], edgecolor="white", lw=0.6,
+            label=[f"start edge   robust sd {rsd(z0):.2f}", f"end edge   robust sd {rsd(z1):.2f}"])
+    ax.plot(zz, gauss, color=INK, lw=1.4, label="N(0, 1)")
+    ax.set_ylim(0, 0.62)
+    ax.set_xlabel("edge pull (e − e_true) / σ_e")
+    ax.set_title("Edge errors (v2, exact inter-night posterior)")
+    ax.legend(fontsize=7.5, loc="upper left")
+    fig.savefig(f"{out}/fig7_errors.png")
+    plt.close(fig)
+    return True
+
+
 def main(table, prefix, baseline_csv, out, star_substr="420061551442725"):
     os.makedirs(out, exist_ok=True)
     df, d, meta, p = load(table, prefix)
@@ -302,14 +367,15 @@ def main(table, prefix, baseline_csv, out, star_substr="420061551442725"):
         jn = pd.read_csv(f"{prefix}_joint_null.csv")
         hit = jn[jn.star.str.contains(star_substr)]
         if len(hit) and hit.Lambda_joint.iloc[0] > 50:
-            window = tuple(hit[["t0", "T", "D"]].iloc[0]) + ("joint fit",)
+            h = hit.iloc[0]
+            window = (h.t0, h["T"], h.D, "joint fit") + ((h.eD, h.et0, h.et1) if "et0" in hit else ())
     if window is None and os.path.exists(f"{prefix}_scan_null.csv"):
         sc = pd.read_csv(f"{prefix}_scan_null.csv")
         hit = sc[sc.star.str.contains(star_substr)]
         if len(hit) and hit.Lambda.iloc[0] > 50:
             window = tuple(hit[["t0", "T", "D"]].iloc[0]) + ("grid scan",)
     xj = None
-    if os.path.exists(f"{prefix}_joint_null_x.npz") and window is not None and window[-1] == "joint fit":
+    if os.path.exists(f"{prefix}_joint_null_x.npz") and window is not None and window[3] == "joint fit":
         xj = np.load(f"{prefix}_joint_null_x.npz", allow_pickle=True)["x_evt"]
     fig1_lightcurve(df, d, meta, p, star_substr, out, window=window, xjoint=xj)
     fig2_plates(prefix, out)
@@ -317,6 +383,7 @@ def main(table, prefix, baseline_csv, out, star_substr="420061551442725"):
     fig4_calibration(prefix, baseline_csv, out)
     fig5_injection(prefix, out)
     fig6_joint(prefix, out)
+    fig7_errors(prefix, out)
     print("figures written to", out)
 
 

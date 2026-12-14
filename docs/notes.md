@@ -128,3 +128,54 @@ try trapezoid/asymmetric shapes.
   plate uncertainty.
 - The max of the field's Lambda_joint (96) is set by a few real variables in the field. The
   threshold should come from a variability-class-aware null, not the raw maximum.
+
+## Error bars and duration bias fixed (2026-12-14, later)
+
+**Diagnosis.** The v1 joint fit had depth pulls with robust sd 2.1 and T 1.6 yr short. Five separate causes:
+
+1. **Correlated residuals** (`noise.py`). Covariance of night-mean residuals vs lag, KIC field:
+   - within-night covariance 0.004 mag², against a per-row variance of 0.056 (rho ~ 0.07);
+   - an extra 0.0014 mag² decaying over about 3 yr;
+   - a near-constant ~0.0025 mag² per-star offset of the detections. It is harmless, since a_i
+     absorbs it (the response weights c satisfy sum c ~ 0).
+   - Window-contrast pulls on null stars are 1.45 for windows under a year and 1.8 at 16 yr.
+2. **Coarse scan grid.** The fitted T tracked the scan's T grid {12, 16, 20} (correlation 0.92), and
+   soft edges have no gradient across gaps between plates.
+3. **delta absorbs events.** Star × series offsets swallow the dimming when a series observed the
+   star mostly during it. Example: delta_mc = +1.33, delta_md = +0.87 for an injected 1.65-mag event;
+   the fit then found a 2.7-yr fragment.
+4. **Soft edges are pulled inward.** Undimmed detections just outside an event are far more
+   informative than censored rows just inside.
+5. **Two injection-test bugs.**
+   - Rows that were already CTL inside the window were not dimmed, so the model saw "detections" of a
+     star that should be invisible.
+   - The detection threshold was a hard cut, while the model, fitted on real data, has a soft one
+     (w = 0.21 mag).
+   - These biased the *test*, not the model. `inject()` now follows the fitted selection function.
+
+**Fixes (joint.py v2).**
+- **Hard box; edges never moved by gradients.**
+  - Coarse 0.1-yr profile over ±10 yr, then an exact profile over the inter-night intervals.
+  - Edge posterior on the piecewise-constant likelihood: p_k ∝ exp(−nlp_k) · width_k, with
+    sd² = Σ p (mid − mean)² + Σ p width²/12.
+  - The reported edges are posterior means. The MAP interval is attracted outward by isolated
+    non-detections next to the event, which biased T by +0.4 yr.
+- **Inits** from a scan of the delta-free null, starting with delta = 0 (plus one init from the full null).
+- **Depth error:** σ_D² = night-clustered sandwich + cᵀKc (drift kernel K from `noise.py`) + edge
+  propagation.
+
+**KIC field, 100 injections (v2 vs v1):**
+
+| | v1 | v2 |
+| --- | --- | --- |
+| completeness at the 99% / max-of-field threshold | 97 / 93 | 99 / 99 |
+| depth bias, robust sd | +0.017, 0.095 mag | +0.004, 0.039 mag |
+| depth pull robust sd (within 1σ / 2σ) | 2.12 | 0.94 (71% / 91%) |
+| T bias, robust sd | −1.57 yr | 0.00, 0.25 yr |
+| t0 / t1 / T pull robust sd | — | 1.13 / 1.06 / 1.06 (96–97% within 2σ) |
+
+**YZ Cep (v2), blind, field of 186 stars:** rank #1, Lambda = 1734 (next star: 102).
+D = 1.077 ± 0.037 mag; t0 = 1924.21 ± 0.13; t1 = 1941.24 ± 0.11; T = 17.03 ± 0.17 yr.
+Liu 2026: 1.10 mag, 16.4–17.2 yr.
+
+The depth pulls still have slightly heavy tails: 91% within 2σ against 95% expected.
