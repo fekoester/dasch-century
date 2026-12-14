@@ -1,0 +1,14 @@
+# data and model outputs (large; regenerate with scripts/run_field.sh)
+data/
+out/
+*.parquet
+*.npz
+*.json.gz
+
+# python
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/
+venv/
+.ipynb_checkpoints/
