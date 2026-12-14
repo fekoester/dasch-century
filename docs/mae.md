@@ -75,19 +75,29 @@ nothing about long-range structure.
 
 1. **Masked NLL** on held-out stars with fixed masks, against:
    - the calibrated null ($\mathcal G$ above);
-   - GP regression of the masked bin offsets from the visible ones. Each visible bin's offset
-     posterior $x_b\sim\mathcal N(m_b,v_b)$ comes from the censored likelihood on a grid. The GP
-     predictive $(o_b,u_b)$ is scored with the same Gauss–Hermite predictive as the MAE. There are
-     two variants, both zero-mean (the mean is the null's $a_i+b_i\tau$, as for the MAE):
+   - GP regression of the masked bin offsets from the visible ones, $f\sim\mathcal{GP}(0,k)$
+     (zero mean = the null's $a_i+b_i\tau$, as for the MAE). Each visible bin enters through
+     its full censored likelihood $L_b(X)=\prod_{r\in b}p(\text{row}_r\,|\,\mu^0_r+X)$ on a grid
+     $X\in[-4,6]$. Inference is by **expectation propagation**: Gaussian sites
+     $\tilde t_b=\tilde Z_b\,\mathcal N(X;\tilde\mu_b,\tilde\sigma_b^2)$ are fitted by matching moments of
+     the tilted $L_b(X)\,\mathcal N(X;\mu_{-b},\sigma_{-b}^2)$, with parallel updates and damping 0.5.
+     The masked bins are predicted as $(o_b,u_b)$ and scored with the same Gauss–Hermite
+     predictive as the MAE.
+     - **Why EP.** A first version summarised each bin by its flat-prior moments $(m_b,v_b)$
+       and ran a Gaussian GP on those. Bins with only non-detections have one-sided $L_b$, so that
+       summary reads as a pseudo-measurement $m_b\approx+2.5\pm1.9$ mag. The evidence then
+       drove $A$ to the edge of its grid, which cost up to $-365$ nats on single quiet stars.
+       Under EP such a bin is a near-flat site unless the cavity reaches the plate limit.
      - **GP-field:** the short component of the field drift kernel only,
-       $k=A_s e^{-\Delta/l_s}$. The long component ($l_l\approx200$ yr) is a per-star constant
+       $k=A_s e^{-\Delta/l_s}$. The long component ($l_l\sim10^2$ yr) is a per-star constant
        that $a_i$ already absorbs. Keeping it, as the first prototype did, only inflated $u_b$.
-     - **GP-ML:** a per-star kernel $A e^{-\Delta/l}$, with $(A,l)$ chosen by maximum evidence
-       $\log\mathcal N(m_{\rm vis}\,|\,0,K+\mathrm{diag}\,v)$ on a grid
-       ($A\in[10^{-5},0.3]$ mag², $l\in\{0.5,\dots,32\}$ yr). The grid reaches $A\to0$, so the
-       null is nested.
-     - A free constant level (universal kriging) is available (`level=True`). It is worse, because
-       it re-estimates what $a_i$ already gives.
+     - **GP-ML:** a per-star kernel $A e^{-\Delta/l}$, with $(A,l)$ chosen by maximum EP
+       evidence on the visible bins:
+       $$\log Z_{\rm EP}=\log\mathcal N(\tilde\mu;0,K+\tilde\Sigma)+\sum_b\Big[\log\hat Z_b
+         +\tfrac12\log 2\pi(\sigma_{-b}^2+\tilde\sigma_b^2)+\frac{(\mu_{-b}-\tilde\mu_b)^2}{2(\sigma_{-b}^2+\tilde\sigma_b^2)}\Big]$$
+       on a grid $A\in[10^{-5},0.3]$ mag², $l\in\{0.5,\dots,32\}$ yr. The grid reaches $A\to0$,
+       so the null is nested. This is the strong linear baseline: a per-star stationary Gaussian
+       process with the correct censored likelihood.
    - Validation is by **whole held-out fields** (`--val-fields`), so the model never sees the field's
      plates or stars.
 2. **Anomaly search with a learned null.** For a window $W$, let the MAE predict $W$ from the rest

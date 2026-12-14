@@ -348,8 +348,9 @@ X_GRID = jnp.linspace(-4.0, 6.0, 201)
 
 @jax.jit
 def _bin_offset_posterior(bt, visible_bins):
-    """Per visible bin: mean and variance of the shared offset x_b under a flat prior on X_GRID, using the
-    full censored likelihood of the bin's rows (so bins with only non-detections give one-sided posteriors)."""
+    """Per visible bin: the full censored log-likelihood L_b(X) of the bin's rows on X_GRID for a shared
+    offset X, plus its flat-prior moments (m, v) and row count n. Bins with only non-detections have
+    one-sided L_b: their (m, v) are prior-dominated and not a measurement, so the GP baselines use L_b via EP."""
     B, R = bt["valid"].shape
     Delta, log_w, log_epsc = bt["glob"][:, 0:1, None], bt["glob"][:, 1:2, None], bt["glob"][:, 2:3, None]
     use = bt["valid"] & jnp.take_along_axis(visible_bins, bt["bin"], 1)
@@ -367,84 +368,154 @@ def _bin_offset_posterior(bt, visible_bins):
     m = (p * X_GRID).sum(-1)
     v = (p * (X_GRID - m[..., None]) ** 2).sum(-1) + (X_GRID[1] - X_GRID[0]) ** 2 / 12
     n = jax.ops.segment_sum(use.reshape(-1).astype(jnp.float32), seg, num_segments=B * NB).reshape(B, NB)
-    return m, v, n
+    return m, v, n, L
 
 
-GP_A = np.geomspace(1e-5, 0.3, 14)                      # mag^2, per-star REML grid
+GP_A = np.geomspace(1e-5, 0.3, 14)                      # mag^2, per-star evidence grid
 GP_L = np.array([0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0])  # yr
 _TB = T_LO + BIN * (np.arange(NB) + 0.5)
 _DT = np.abs(_TB[:, None] - _TB[None, :])
+_FINE = 10                                              # upsampling of X_GRID for the site likelihoods
+_Z = np.linspace(-10.0, 10.0, 201)                       # local quadrature grid (in cavity-product sd units)
 
 
-def _gp_level(Ko, y, level=False):
-    """Cholesky pieces for a GP on y. level=True: unknown constant level with a flat prior
-    (universal kriging; REML evidence); level=False: zero mean, i.e. the null's a_i + b_i t (ML evidence)."""
-    L = np.linalg.cholesky(Ko)
-    sol = lambda r: np.linalg.solve(L.T, np.linalg.solve(L, r))
-    one = np.ones(len(y))
-    Ki_y, Ki_1 = sol(y), sol(one)
-    h = one @ Ki_1
-    beta = (one @ Ki_y) / h if level else 0.0
-    Ki_r = Ki_y - beta * Ki_1
-    ev = -0.5 * (y - beta) @ Ki_r - np.log(np.diag(L)).sum() - (0.5 * np.log(h) if level else 0.0)
-    return beta, Ki_r, Ki_1, h, sol, ev
+class _Sites:
+    """Bin log-likelihoods L_b(X), cubic-upsampled from X_GRID so they can be read anywhere by linear interp."""
+
+    def __init__(self, L, m, v):
+        from scipy.interpolate import CubicSpline
+        xg = np.asarray(X_GRID, np.float64)
+        L = L - L.max(1, keepdims=True)              # per-bin constant: cancels between hyperparameters
+        self.x0, self.h = xg[0], (xg[1] - xg[0]) / _FINE
+        xf = xg[0] + self.h * np.arange((len(xg) - 1) * _FINE + 1)
+        self.Lf = CubicSpline(xg, L.T)(xf).T           # (n_bins, n_fine)
+        self.m, self.v = m, v                          # flat-prior moments: only to centre the quadrature
+
+    def logL(self, x):
+        u = np.clip((x - self.x0) / self.h, 0, self.Lf.shape[1] - 1.000001)
+        i = u.astype(int)
+        f = u - i
+        r = np.arange(len(self.Lf))[:, None]
+        return (1 - f) * self.Lf[r, i] + f * self.Lf[r, i + 1]
+
+    def tilted(self, mc, vc):
+        """log Z, mean, variance of L_b(X) N(X; mc, vc) for every bin."""
+        vp = 1.0 / (1.0 / self.v + 1.0 / vc)                       # Gaussian guess of the tilted width
+        mp = vp * (self.m / self.v + mc / vc)
+        sp = np.sqrt(np.maximum(vp, 1e-10))
+        x = mp[:, None] + sp[:, None] * _Z[None, :]
+        lw = self.logL(x) - 0.5 * (x - mc[:, None]) ** 2 / vc[:, None] - 0.5 * np.log(2 * np.pi * vc[:, None])
+        c = lw.max(1, keepdims=True)
+        w = np.exp(lw - c)
+        Z = w.sum(1)
+        mu = (w * x).sum(1) / Z
+        var = (w * (x - mu[:, None]) ** 2).sum(1) / Z
+        logZ = c[:, 0] + np.log(Z * sp * (_Z[1] - _Z[0]))
+        return logZ, mu, np.maximum(var, 1e-10)
 
 
-def _gp_one(m, v, obs, K, level=False):
-    """GP prediction at all bins from the visible bins (R&W eq. 2.42 for the level term)."""
-    Ko = K[np.ix_(obs, obs)] + np.diag(v[obs])
-    beta, Ki_r, Ki_1, h, sol, ev = _gp_level(Ko, m[obs], level)
-    Ks = K[:, obs]
-    o = beta + Ks @ Ki_r
-    var = np.diag(K) - np.einsum("ij,ji->i", Ks, sol(Ks.T))
-    if level:
-        var = var + (1.0 - Ks @ Ki_1) ** 2 / h
-    return o, np.sqrt(np.clip(var, 1e-8, None)), ev
+def _ep(K, sites, n_iter=40, damp=0.5, tol=1e-5, init=None):
+    """Parallel EP for f ~ N(0, K) with likelihood sites L_b (R&W Alg. 3.5 with damping).
+    Returns natural site parameters (tau, nu), the EP log evidence, and the Cholesky pieces for prediction."""
+    n = K.shape[0]
+    tau, nu = (np.full(n, 1e-6), np.zeros(n)) if init is None else (init[0].copy(), init[1].copy())
+
+    def post(tau, nu):
+        st = np.sqrt(tau)
+        Lc = np.linalg.cholesky(np.eye(n) + st[:, None] * K * st[None, :])
+        V = np.linalg.solve(Lc, st[:, None] * K)
+        Sig = K - V.T @ V
+        return Lc, Sig, Sig @ nu
+
+    Lc, Sig, mu = post(tau, nu)
+    for _ in range(n_iter):
+        d = np.diag(Sig)
+        tc = 1.0 / d - tau
+        nc = mu / d - nu
+        ok = tc > 1e-10
+        logZ, mh, vh = sites.tilted(np.where(ok, nc / np.where(ok, tc, 1), 0), np.where(ok, 1 / np.where(ok, tc, 1), 1))
+        tn = np.clip(1.0 / vh - tc, 1e-8, 1e8)
+        nn = mh / vh - nc
+        tn, nn = np.where(ok, tn, tau), np.where(ok, nn, nu)
+        dt = np.max(np.abs(tn - tau) / (tau + 1e-3))
+        tau, nu = (1 - damp) * tau + damp * tn, (1 - damp) * nu + damp * nn
+        Lc, Sig, mu = post(tau, nu)
+        if dt < tol:
+            break
+    # evidence at the fixed point
+    d = np.diag(Sig)
+    tc, nc = 1.0 / d - tau, mu / d - nu
+    tc = np.maximum(tc, 1e-10)
+    logZ, _, _ = sites.tilted(nc / tc, 1 / tc)
+    mt, vt = nu / tau, 1 / tau
+    vc, mc = 1 / tc, nc / tc
+    C = K + np.diag(vt)
+    Lk = np.linalg.cholesky(C)
+    a = np.linalg.solve(Lk, mt)
+    lz = -0.5 * a @ a - np.log(np.diag(Lk)).sum() - 0.5 * n * np.log(2 * np.pi)
+    lz += np.sum(logZ + 0.5 * np.log(2 * np.pi * (vc + vt)) + 0.5 * (mc - mt) ** 2 / (vc + vt))
+    return tau, nu, lz, Lc
 
 
-def gp_predict(m, v, n, binmask, kp=None, level=False):
-    """GP regression of bin offsets from visible non-empty bins to every bin, on top of the null.
+def _ep_predict(Kfull, obs, tau, nu, Lc):
+    """Predictive mean / sd of f at every bin from the EP site approximation on the visible bins."""
+    st = np.sqrt(tau)
+    K = Kfull[np.ix_(obs, obs)]
+    Ks = Kfull[:, obs]
+    z = st * np.linalg.solve(Lc.T, np.linalg.solve(Lc, st * (K @ nu)))
+    o = Ks @ (nu - z)
+    v = np.linalg.solve(Lc, st[:, None] * Ks.T)
+    var = np.diag(Kfull) - (v * v).sum(0)
+    return o, np.sqrt(np.clip(var, 1e-8, None))
+
+
+def gp_predict(m, v, n, L, binmask, kp=None):
+    """GP regression of the bin offsets (zero mean = the null's a_i + b_i t, as for the MAE) from the visible
+    non-empty bins to every bin. The bins enter through their full censored likelihoods L_b(X) by EP.
     kp given: field kernel, short component only, k = A_s exp(-dt/l_s). The near-constant long component
-    (l_l = 200 yr) is the per-star offset that a_i already absorbs (it only inflated the predictive variance).
-    kp None: per-star kernel A exp(-dt/l) with (A, l) chosen by maximum evidence on the visible bins; the grid
-    reaches A = 1e-5 mag^2, so the null is (almost) nested. level: also fit a free constant level."""
-    o, u = np.zeros(binmask.shape), np.zeros(binmask.shape)
+    (l_l ~ 100-200 yr) is the per-star offset a_i already absorbs; keeping it only inflated the variance.
+    kp None: per-star kernel A exp(-dt/l) with (A, l) maximising the EP evidence on the visible bins; the
+    grid reaches A = 1e-5 mag^2, so the null is (almost) nested."""
+    o, u = np.zeros(binmask.shape), np.full(binmask.shape, 1e-3)
     for j in range(binmask.shape[0]):
         obs = (~binmask[j]) & (n[j] > 0)
         if obs.sum() < 3:
-            u[j] = 1e-3
             continue
+        sites = _Sites(L[j, obs], m[j, obs], v[j, obs])
         if kp is not None:
-            o[j], u[j], _ = _gp_one(m[j], v[j], obs, kp["A_s"] * np.exp(-_DT / kp["l_s"]), level)
+            Kf = kp["A_s"] * np.exp(-_DT / kp["l_s"])
+            tau, nu, _, Lc = _ep(Kf[np.ix_(obs, obs)], sites)
+            o[j], u[j] = _ep_predict(Kf, obs, tau, nu, Lc)
             continue
-        best = None
+        best, init = None, None
         for l_ in GP_L:
             E = np.exp(-_DT / l_)
-            for A in GP_A:
-                Ko = A * E[np.ix_(obs, obs)] + np.diag(v[j, obs])
-                reml = _gp_level(Ko, m[j, obs], level)[-1]
-                if best is None or reml > best[0]:
-                    best = (reml, A, l_)
-        o[j], u[j], _ = _gp_one(m[j], v[j], obs, best[1] * np.exp(-_DT / best[2]), level)
+            for A in GP_A:                                  # warm start along increasing A
+                tau, nu, lz, Lc = _ep(A * E[np.ix_(obs, obs)], sites, init=init)
+                init = (tau, nu)
+                if best is None or lz > best[0]:
+                    best = (lz, A * E, tau, nu, Lc)
+            init = None
+        o[j], u[j] = _ep_predict(best[1], obs, *best[2:])
     return o, u
 
 
 def evaluate_gp(data, idx, kps, B=16, seed=123):
     """Masked-row log predictive of two GP baselines on the same fixed masks as evaluate():
-    lp_gp (field drift kernel, short component + free level) and lp_gpml (per-star REML kernel)."""
+    lp_gp (field drift kernel, short component) and lp_gpml (per-star max-evidence kernel)."""
     masks = fixed_masks(data, idx, seed)
     out = []
     for s in range(0, len(idx), B):
         bi = idx[s:s + B]
         bt = {k: jnp.asarray(v) for k, v in data.batch(bi).items()}
         mk = masks[s:s + B]
-        m, v, n = (np.asarray(x, np.float64) for x in _bin_offset_posterior(bt, jnp.asarray(~mk)))
+        m, v, n, L = (np.asarray(x, np.float64) for x in _bin_offset_posterior(bt, jnp.asarray(~mk)))
         res = [bi]
         for mode in ("field", "ml"):
             o, u = np.zeros_like(m), np.zeros_like(m)
             for f in np.unique(data.field[bi]):
                 k = data.field[bi] == f
-                o[k], u[k] = gp_predict(m[k], v[k], n[k], mk[k], kps[int(f)] if mode == "field" else None)
+                o[k], u[k] = gp_predict(m[k], v[k], n[k], L[k], mk[k], kps[int(f)] if mode == "field" else None)
             lp, nm = bin_logpred(bt, jnp.asarray(o, jnp.float32), jnp.asarray(u + 1e-3, jnp.float32),
                                  jnp.zeros((len(bi), NB)), jnp.asarray(mk))
             res.append(np.asarray(lp.sum(1)))
@@ -546,7 +617,7 @@ def analyze(out_prefix, paths, kernels, val_fields=None):
     ev.to_csv(f"{out_prefix}_analysis.csv", index=False)
     tot = lambda g, m: (g[f"lp_{m}"].sum() - g.lp_null.sum()) / g.n_masked.sum()
     print(f"val stars {len(ev)}: pooled gain over null [nats/plate]  MAE {tot(ev, 'mae'):+.4f}   "
-          f"GP-field {tot(ev, 'gp'):+.4f}   GP-REML {tot(ev, 'gpml'):+.4f}")
+          f"GP-field {tot(ev, 'gp'):+.4f}   GP-ML {tot(ev, 'gpml'):+.4f}")
     ev["s_q"] = pd.qcut(ev.log_s, 4, labels=["s Q1 (quietest)", "s Q2", "s Q3", "s Q4 (most variable)"])
     print(ev.groupby("s_q", observed=True).apply(
         lambda g: pd.Series({m: tot(g, m) for m in ("mae", "gp", "gpml")})).round(4).to_string())
