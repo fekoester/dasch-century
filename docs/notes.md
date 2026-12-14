@@ -356,3 +356,25 @@ held-out fields that gives 3262 stars.
   stands out (3:157265429).
 - Next: run the joint model on f005p60; check 157265429 on Gaia/2MASS for a close neighbour; look
   at DASCH cutouts of the 1930s plates.
+
+## Leak-free MAE (v2, `--noleak`) on all shapes (2026-12-15, 04:20 JST)
+
+Completeness at the field's 99% threshold, for injections with ≥ 10 detections in the event core
+(`results/search_shape_recovery.csv`, `figures/search/fig_shapes.png`):
+
+| shape | n | joint box fit | MAE v1 | MAE v2 noleak | v2-only / joint-only |
+|---|---|---|---|---|---|
+| box | 107 | 76% | 77% | **80%** | 7 / 2 |
+| asymmetric dip | 75 | 52% | 55% | **56%** | 6 / 3 |
+| recurring eclipses | 179 | 41% | 37% | **41%** | 11 / 11 |
+| ramp + plateau | 180 | **54%** | 41% | 44% | 5 / 23 |
+
+- Zeroing the three star features fitted on all rows ($\log s$, $b$, $\beta$) helps every shape, by
+  1–4 points.
+- Held-out calibration is unchanged.
+- The remaining gap is ramps, and it sits in the deepest bin (≈ 1 mag): joint 92%, v2 63%.
+  - A ramp that ends on a plateau lasting to 1990 is visible in the context bins after the window,
+    so the MAE predicts the plateau and the window looks normal.
+  - The joint fit instead compares against a straight-line null.
+  - v3's one-sided (tail) masks train exactly this situation. The `--ends` head/tail windows test
+    it at search time.

@@ -90,6 +90,8 @@ def main():
             if f"det_{mp}" in g:
                 ax.plot(xm, gg[f"det_{mp}"].mean(), "o-", color=c, ms=4, lw=1.6, label=name)
         ax.set_xscale("log")
+        ax.set_xticks([0.1, 0.2, 0.5, 1.0], ["0.1", "0.2", "0.5", "1"])
+        ax.xaxis.set_minor_formatter(plt.NullFormatter())
         ax.set_ylim(-0.03, 1.03)
         ax.set_xlabel("injected depth [mag]")
         ax.set_title(f"{title} (n={len(g)})")
