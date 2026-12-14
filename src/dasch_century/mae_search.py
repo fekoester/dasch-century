@@ -118,6 +118,8 @@ def search_star(params, data, i, ends=False):
     rows = {k: data.rows["r_" + k][sl] for k in ROWK}
     glob = jnp.asarray(data.glob[i], jnp.float32)
     win = windows(bins, ends)
+    # head/tail windows hiding more of the star's rows than the training masks did (MAX_FRAC) are out of range
+    win = win[(win[:, 4] == 0) | ((win[:, 3] - win[:, 2]) <= MAX_FRAC * len(bins))]
     nw = len(win)
     masks = np.zeros((nw, NB), bool)
     for k, (L, s, _, _, _) in enumerate(win):

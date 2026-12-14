@@ -588,3 +588,41 @@ recalibration, this is the first such model.
 - The learned $g$ (0.015–0.020) is about 1.5× too small against the empirical 0.018–0.029.
 - The windows that hide the last 10–20% of rows isolate the 1970–89 plate series, whose
   photometric offsets the training masks (75% short spans) rarely isolate.
+
+**v4 results (08:00 JST).**
+
+YZ Cep, field_yzcep:
+- Rank 1 of 186, at 4.1× the field's span 99% point (v1: 0.98×, rank 3; v3 recalibrated: 7.4×).
+- The model gives this star a larger shared sd ($g_W=0.033$ against a typical 0.010), because its
+  visible light curve already wanders. That costs some $S$ but needs no per-field fit.
+
+Injections, field 99% threshold, head/tail windows limited to ≤ 60% of rows (now enforced in
+`search_star`):
+
+| shape | joint | v1 | v2 noleak | v3 recal. | v4 learned g |
+|---|---|---|---|---|---|
+| box | 76% | 77% | **80%** | 75% | 76% |
+| asym | 52% | 55% | 56% | **59%** | 57% |
+| periodic | **41%** | 37% | **41%** | 35% | 33% |
+| ramp | **54%** | 41% | 44% | 45% | 42% |
+
+Box + asym completeness by injected duration:
+
+| duration | joint | v1 | v2 | v3c | v4 |
+|---|---|---|---|---|---|
+| ≤ 2 yr | 58% | 61% | 66% | 55% | 58% |
+| 2–5 yr | 56% | 65% | 65% | 65% | 65% |
+| 5–10 yr | 78% | 78% | 81% | 75% | 75% |
+| 10–25 yr | 72% | 68% | 72% | 73% | 73% |
+
+There are about 40–60 events per bin, so differences of ±7 points are noise.
+
+**Summary of the model line.**
+- Removing the leak (v3/v4) makes event estimates honest: YZ Cep $D=0.75$ rather than 0.50.
+- It moves real long events far above their field's tail: YZ Cep goes from 0.98× to 4–7×.
+- On the injected set it is a wash against v2, because v2's leaky null is also gentler on real
+  stars' long-term wander, which keeps its thresholds low (17.9 vs 23–27).
+- v4 is the first leak-free model calibrated without an empirical correction on span windows.
+- For an *archive-wide* search I would now use **v4 spans + v2 as a second opinion**:
+  - candidates must clear the field threshold of either model;
+  - each candidate is then vetted by `series_check.py`.
