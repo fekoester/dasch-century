@@ -76,6 +76,11 @@ src/dasch_century/
   mae_search.py  # anomaly search with the MAE as learned null: windowed shift test, injection-recovery
 scripts/
   run_field.sh   # pull -> prep -> fit -> scan for one field
+  candidates.py  # learned-null candidate list: coherence veto, per-field thresholds, flags
+  series_check.py# candidate vetting: plate-series, deep-plate detection fraction, neighbours, blends
+  vet_plot.py    # residuals by plate series for vetting
+  recal.py       # per-field empirical-Bayes recalibration of search outputs (shared-level variance)
+  shape_figures.py # injection-recovery by event shape, joint fit vs MAE versions
   exploration/   # first-contact scripts (API smoke test, KIC 8462852 slopes)
 results/         # small summary tables (CSV)
 docs/notes.md    # running research log

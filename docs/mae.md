@@ -202,9 +202,31 @@ windows, which carry real variability plus systematics.
 - **Flags:** `vanish`, `nodet`, `bright` and `late` are set per star. A coherence veto across a
   field's stars is the next step.
 
+## Model versions and the shared-level term (overnight 2026-12-15; details in `docs/notes.md`)
+
+| version | change | held-out span calibration (5/1/0.1%) | YZ Cep / field 99% point |
+|---|---|---|---|
+| v1 | as above | 0.048 / 0.014 / 0.004 | 0.98 |
+| v2 `--noleak` | star features fitted on all rows ($\log s,b,\beta$) zeroed | 0.047 / 0.014 / 0.004 | – |
+| v3 `--jitter 0.3,0.3 --tail-frac 0.25` | $\mu^0$ level/slope jitter in training; one-sided masks | 0.059 / 0.019 / 0.006 raw; per-field recal. 0.047 / 0.014 / 0.004 | 7.4 (recal.) |
+| v4 `--shared` | v3 + learned shared-offset sd $g_W$ | **0.043 / 0.012 / 0.003** | 4.1 |
+
+**Removing the leak exposes a shared term.**
+- Once $\mu^0$ no longer carries the star's level, the hidden bins share an unknown offset $\epsilon$.
+- The factorised head counts that uncertainty once per bin, so long windows become anticonservative.
+- The null should instead integrate $\epsilon\sim\mathcal N(0,g_W^2)$, which makes the window
+  statistic $S=\hat D^2/2(\sigma_D^2+g_W^2)$.
+- `recal.py` estimates $g$ per field and window cell from real stars (empirical Bayes).
+- v4 learns $g_W$ per masked window from the Newton shift
+  $\hat\epsilon=A/C\sim\mathcal N(0,g^2+1/C)$, with the trunk frozen.
+- Two joint training objectives, a second-order marginal and adaptive quadrature, were exploitable
+  or unstable under censoring.
+
+Injection completeness is about the same for v1–v4. The leak-free models gain on real long events.
+
 ## Known caveats
 
-- **Leak into the null.** $\mu^0$ uses the star's $a_i,b_i,\delta_{i,s}$, fitted on all rows
+- **Leak into the null** (addressed by v3/v4, above). $\mu^0$ uses the star's $a_i,b_i,\delta_{i,s}$, fitted on all rows
   including the ones masked in training. With thousands of rows per star this is small for
   representation learning. For anomaly scores it matters, because $\delta_{i,s}$ can absorb an
   event (see `joint.py`).
