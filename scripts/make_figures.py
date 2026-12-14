@@ -55,7 +55,7 @@ def load(table, prefix):
     return df, d, meta, p
 
 
-def fig1_lightcurve(df, d, meta, p, star_substr, out):
+def fig1_lightcurve(df, d, meta, p, star_substr, out, window=None, fname="fig1_lightcurve.png"):
     j = int(np.flatnonzero([star_substr in s for s in meta["stars"]])[0])
     rows = np.flatnonzero(np.asarray(d["si"]) == j)
     mu, _ = hm.mu_sigma(p, d)
@@ -96,12 +96,18 @@ def fig1_lightcurve(df, d, meta, p, star_substr, out):
     ax.plot(tt, a + b * (tt - hm.T0) / 100, color=ORANGE, lw=2,
             label=f"secular trend b = {b:+.3f} mag/century")
     ax.set_ylim(np.nanpercentile(corr, 99.5) + 0.15, np.nanpercentile(corr, 0.5) - 0.15)
+    if window is not None:
+        t0, T, D = window
+        for a_ in axs:
+            a_.axvspan(t0, t0 + T, color=ORANGE, alpha=0.12, lw=0, zorder=0)
+        ax.text(t0 + T / 2, 0.02, f"detected event: {t0:.1f}–{t0 + T:.1f}, ΔB ≈ {D:+.2f} (grid)",
+                transform=ax.get_xaxis_transform(), ha="center", va="bottom", fontsize=8.5, color=INK)
     ax.set_ylabel("B, plate + series systematics removed")
     ax.set_title("After the hierarchical model: m − (z_p + k_p r + c_p χ + δ_i,series)")
     ax.legend(loc="upper left", bbox_to_anchor=(1.01, 1.0), fontsize=8)
     ax.set_xlim(1885, 1992)
     ax.set_xlabel("year")
-    fig.savefig(f"{out}/fig1_lightcurve.png")
+    fig.savefig(f"{out}/{fname}")
     plt.close(fig)
 
 
@@ -164,6 +170,8 @@ def fig3_selection(df, d, meta, p, out):
 
 
 def fig4_calibration(prefix, baseline_csv, out):
+    if not os.path.exists(baseline_csv):
+        return False
     st = pd.read_csv(f"{prefix}_stars.csv")
     bl = pd.read_csv(baseline_csv)
     fig, axs = plt.subplots(1, 2, figsize=(9.5, 3.8), sharey=True, constrained_layout=True)
@@ -232,7 +240,13 @@ def fig5_injection(prefix, out):
 def main(table, prefix, baseline_csv, out, star_substr="420061551442725"):
     os.makedirs(out, exist_ok=True)
     df, d, meta, p = load(table, prefix)
-    fig1_lightcurve(df, d, meta, p, star_substr, out)
+    window = None
+    if os.path.exists(f"{prefix}_scan_null.csv"):
+        sc = pd.read_csv(f"{prefix}_scan_null.csv")
+        hit = sc[sc.star.str.contains(star_substr)]
+        if len(hit) and hit.Lambda.iloc[0] > 50:
+            window = tuple(hit[["t0", "T", "D"]].iloc[0])
+    fig1_lightcurve(df, d, meta, p, star_substr, out, window=window)
     fig2_plates(prefix, out)
     fig3_selection(df, d, meta, p, out)
     fig4_calibration(prefix, baseline_csv, out)
