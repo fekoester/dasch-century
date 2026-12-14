@@ -82,9 +82,10 @@ def _tokens(params, bt):
 @jax.jit
 def _predict(params, tok, cls, masks):
     W = masks.shape[0]
-    zb, _ = mae.transformer(params, jnp.broadcast_to(tok, (W,) + tok.shape[1:]),
-                            jnp.broadcast_to(cls, (W,) + cls.shape[1:]), masks)
-    return mae.heads(params, zb)
+    zb, zc = mae.transformer(params, jnp.broadcast_to(tok, (W,) + tok.shape[1:]),
+                             jnp.broadcast_to(cls, (W,) + cls.shape[1:]), masks)
+    g = mae.shared_sd(params, zc) if "g_head" in params else jnp.zeros(W)
+    return (*mae.heads(params, zb), g)
 
 
 @partial(jax.jit, static_argnames="W")
@@ -122,12 +123,13 @@ def search_star(params, data, i, ends=False):
     for k, (L, s, _, _, _) in enumerate(win):
         masks[k, s:s + L] = True
     O, U, Wd = (np.zeros((nw, NB), np.float32) for _ in range(3))
+    G = np.zeros(nw, np.float32)
     for c in range(0, nw, WPRED):
         mk = np.zeros((WPRED, NB), bool)
         mk[:min(WPRED, nw - c)] = masks[c:c + WPRED]
-        o, u, w = (np.asarray(v) for v in _predict(params, tok, cls, jnp.asarray(mk)))
+        o, u, w, g = (np.asarray(v) for v in _predict(params, tok, cls, jnp.asarray(mk)))
         n_ = min(WPRED, nw - c)
-        O[c:c + n_], U[c:c + n_], Wd[c:c + n_] = o[:n_], u[:n_], w[:n_]
+        O[c:c + n_], U[c:c + n_], Wd[c:c + n_], G[c:c + n_] = o[:n_], u[:n_], w[:n_], g[:n_]
 
     S, D, sD = np.zeros(nw), np.zeros(nw), np.zeros(nw)
     nrow = win[:, 3] - win[:, 2]
@@ -168,9 +170,15 @@ def search_star(params, data, i, ends=False):
             sD[kk] = np.where(curv < 0, 1 / np.sqrt(np.maximum(-curv, 1e-12)), np.nan)[:n_]
     cg = np.concatenate([[0], np.cumsum(rows["good"])])
     good = cg[win[:, 3]] - cg[win[:, 2]]
-    return pd.DataFrame(dict(L=win[:, 0], t0=T_LO + BIN * win[:, 1], t1=T_LO + BIN * (win[:, 1] + win[:, 0]),
-                             kind=np.array(["span", "tail", "head"])[win[:, 4]],
-                             n_rows=win[:, 3] - win[:, 2], n_good=good, S=S, D=D, sD=sD))
+    out = dict(L=win[:, 0], t0=T_LO + BIN * win[:, 1], t1=T_LO + BIN * (win[:, 1] + win[:, 0]),
+               kind=np.array(["span", "tail", "head"])[win[:, 4]],
+               n_rows=win[:, 3] - win[:, 2], n_good=good, S=S, D=D, sD=sD)
+    if "g_head" in params:
+        # shared-offset model: the null integrates the common offset eps ~ N(0, g^2) of the hidden bins, so the
+        # likelihood ratio for D is the Laplace form D^2 / 2 (sD^2 + g^2) (bounded by the factorised S)
+        q = D ** 2 / (2 * (np.nan_to_num(sD, nan=0.0) ** 2 + G.astype(float) ** 2))
+        out.update(S=np.minimum(S, q), S_raw=S, g=G)
+    return pd.DataFrame(out)
 
 
 def search(params, data, idx, out_prefix=None, verbose=True, ends=False):

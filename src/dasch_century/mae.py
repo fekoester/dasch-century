@@ -165,6 +165,7 @@ def row_features(bt):
 
 TAIL_FRAC = 0.0           # probability of a one-sided (head or tail) mask instead of spans; set by train --tail-frac
 JITTER = (0.0, 0.0)       # sd of per-sample level [mag] and slope [mag/century] jitter of mu0; train --jitter
+SHARED = False            # train with the shared-offset (rank-1) predictive; train --shared
 
 
 def span_mask(rng, nonempty):
@@ -283,6 +284,23 @@ def heads(params, zb):
     return o, jax.nn.softplus(ru) + 0.005, jax.nn.softplus(rw)
 
 
+G_INIT, G_MAX = 0.01, 0.1      # the second-order marginal is checked against quadrature to 0.01 nats for g <= 0.02
+
+
+def add_shared_head(params):
+    """Head for g, the sd of an offset shared by all hidden bins of a sample (the star's long-term level over the
+    hidden stretch, unknown once mu0 does not carry it). Starts at g ~ G_INIT, independent of the input."""
+    if "g_head" not in params:
+        d = params["head"]["W"].shape[0]
+        b0 = float(np.log(G_INIT / (G_MAX - G_INIT)))
+        params = dict(params, g_head=dict(W=jnp.zeros((d, 1)), b=jnp.full((1,), b0)))
+    return params
+
+
+def shared_sd(params, zs):
+    return G_MAX * jax.nn.sigmoid(_lin(params["g_head"], zs)[..., 0]) + 1e-4
+
+
 def encode(params, bt, binmask, cfg=CFG):
     """Returns (B, NB, d) bin states and (B, d) star state. binmask: (B, NB) True = hidden."""
     tok, cls = bin_tokens(params, bt, binmask, cfg)
@@ -316,6 +334,24 @@ def bin_logpred(bt, o, u, w, target_bins):
     return jnp.where(n > 0, lp, 0.0), n
 
 
+def bin_logpred_d2(bt, o, u, w, target_bins):
+    """Per-bin log predictive and its first and second derivative with respect to a common shift of all offsets
+    (forward over forward mode; bins are independent, so the all-ones tangent gives the diagonal)."""
+    t = jnp.ones_like(o)
+    f = lambda oo: bin_logpred(bt, oo, u, w, target_bins)[0]
+    g = lambda oo: jax.jvp(f, (oo,), (t,))
+    (lp, d1), (_, d2) = jax.jvp(g, (o,), (t,))
+    return lp, d1, d2
+
+
+def shared_marginal(lp, d1, d2, g):
+    """log int N(eps; 0, g^2) exp(sum_b l_b(eps)) d eps per sample, to second order in eps:
+    sum_b l_b(0) + g^2 A^2 / (2 (1 + g^2 C)) - log(1 + g^2 C) / 2, with A = sum_b l_b'(0), C = -sum_b l_b''(0)
+    (clipped at 0). Exact as g -> 0; the fitted g (0.005-0.03 mag) is far below the per-bin widths u."""
+    A, C, g2 = d1.sum(1), jnp.maximum(-d2.sum(1), 0.0), g ** 2
+    return lp.sum(1) + 0.5 * g2 * A ** 2 / (1.0 + g2 * C) - 0.5 * jnp.log1p(g2 * C)
+
+
 def null_logpred(bt, target_bins):
     """The calibrated null (o = u = w = 0): sum of row log-likelihoods per bin."""
     B = bt["valid"].shape[0]
@@ -330,7 +366,11 @@ def null_logpred(bt, target_bins):
 
 
 def loss_fn(params, bt, binmask):
-    o, u, w, _ = predict(params, bt, binmask)
+    o, u, w, zs = predict(params, bt, binmask)
+    if SHARED:
+        lp, d1, d2 = bin_logpred_d2(bt, o, u, w, binmask)
+        n = (bt["valid"] & jnp.take_along_axis(binmask, bt["bin"], 1)).sum()
+        return -shared_marginal(lp, d1, d2, shared_sd(params, zs)).sum() / jnp.maximum(n, 1.0)
     lp, n = bin_logpred(bt, o, u, w, binmask)
     return -lp.sum() / jnp.maximum(n.sum(), 1.0)
 
@@ -569,19 +609,27 @@ def evaluate_gp(data, idx, kps, B=16, seed=123):
 
 @jax.jit
 def _eval_step(params, bt, mk):
-    o, u, w, _ = predict(params, bt, mk)
+    o, u, w, zs = predict(params, bt, mk)
     lp, n = bin_logpred(bt, o, u, w, mk)
     lp0 = null_logpred(bt, mk)
+    if "g_head" in params:
+        # shared-offset predictive: per-sample total in bin 0 so that row sums stay per-star totals
+        _, d1, d2 = bin_logpred_d2(bt, o, u, w, mk)
+        tot = shared_marginal(lp, d1, d2, shared_sd(params, zs))
+        lp = lp.at[:, 0].add(tot - lp.sum(1))
     return lp, n, lp0
 
 
-def train(out_prefix, paths, steps=4000, B=16, lr=1e-3, seed=0, eval_every=250, val_fields=None, noleak=False):
+def train(out_prefix, paths, steps=4000, B=16, lr=1e-3, seed=0, eval_every=250, val_fields=None, noleak=False,
+          init=None):
     """noleak: zero the star-level features fitted on all rows (excess scatter, slope, beta), so the model has to
     infer a star's variability from the visible bins (a hidden event cannot inflate it)."""
     data = Data(paths, noleak=noleak)
     tr, va = split(data, seed=seed, val_fields=val_fields)
     print(f"{data.N} stars ({len(tr)} train / {len(va)} val), {data.n.sum()} rows; config {CFG}", flush=True)
-    params = init_params(jax.random.PRNGKey(seed))
+    params = init_params(jax.random.PRNGKey(seed)) if init is None else load_params(init)
+    if SHARED:
+        params = add_shared_head(params)
     sched = optax.warmup_cosine_decay_schedule(0.0, lr, 200, steps, lr * 0.02)
     opt = optax.chain(optax.clip_by_global_norm(1.0), optax.adamw(sched, weight_decay=1e-4))
     state = opt.init(params)
@@ -692,6 +740,9 @@ if __name__ == "__main__":
     ap.add_argument("--noleak", action="store_true", help="no star-level features fitted on all rows")
     ap.add_argument("--tail-frac", type=float, default=0.0, help="fraction of one-sided (head/tail) training masks")
     ap.add_argument("--jitter", default="0,0", help="sd of level [mag], slope [mag/century] jitter of mu0 in training")
+    ap.add_argument("--shared", action="store_true", help="shared-offset (rank-1) predictive over the hidden bins")
+    ap.add_argument("--init", default=None, help="start from these params (fine-tuning)")
+    ap.add_argument("--lr", type=float, default=1e-3)
     o = ap.parse_args()
     vf = [int(x) for x in o.val_fields.split(",") if x != ""]
     if o.cmd == "build":
@@ -700,6 +751,8 @@ if __name__ == "__main__":
         jax.config.update("jax_enable_x64", False)    # train in float32 (hiermodel switches x64 on at import)
         TAIL_FRAC = o.tail_frac
         JITTER = tuple(float(x) for x in o.jitter.split(","))
-        train(o.args[0], o.args[1:], steps=o.steps, eval_every=o.eval_every, val_fields=vf, noleak=o.noleak)
+        SHARED = o.shared
+        train(o.args[0], o.args[1:], steps=o.steps, eval_every=o.eval_every, val_fields=vf, noleak=o.noleak,
+              init=o.init, lr=o.lr)
     else:
         analyze(o.args[0], o.args[1:], o.kernels, val_fields=vf, noleak=o.noleak)
