@@ -284,7 +284,7 @@ def heads(params, zb):
     return o, jax.nn.softplus(ru) + 0.005, jax.nn.softplus(rw)
 
 
-G_INIT, G_MAX = 0.01, 0.1      # the second-order marginal is checked against quadrature to 0.01 nats for g <= 0.02
+G_INIT, G_MAX = 0.01, 0.3
 
 
 def add_shared_head(params):
@@ -334,22 +334,41 @@ def bin_logpred(bt, o, u, w, target_bins):
     return jnp.where(n > 0, lp, 0.0), n
 
 
-def bin_logpred_d2(bt, o, u, w, target_bins):
-    """Per-bin log predictive and its first and second derivative with respect to a common shift of all offsets
-    (forward over forward mode; bins are independent, so the all-ones tangent gives the diagonal)."""
-    t = jnp.ones_like(o)
-    f = lambda oo: bin_logpred(bt, oo, u, w, target_bins)[0]
-    g = lambda oo: jax.jvp(f, (oo,), (t,))
-    (lp, d1), (_, d2) = jax.jvp(g, (o,), (t,))
+K_EPS = 5
+EPS_Z, EPS_W = (jnp.asarray(v, jnp.float32) for v in np.polynomial.hermite.hermgauss(K_EPS))
+
+
+def _shift_derivs(bt, o, u, w, target_bins):
+    """Summed log predictive of the target bins and its first two derivatives with respect to a common shift of
+    all offsets (forward over forward mode)."""
+    f = lambda e: bin_logpred(bt, o + e[:, None], u, w, target_bins)[0].sum(1)
+    t = jnp.ones(o.shape[0])
+    g = lambda e: jax.jvp(f, (e,), (t,))
+    (lp, d1), (_, d2) = jax.jvp(g, (jnp.zeros(o.shape[0]),), (t,))
     return lp, d1, d2
 
 
-def shared_marginal(lp, d1, d2, g):
-    """log int N(eps; 0, g^2) exp(sum_b l_b(eps)) d eps per sample, to second order in eps:
-    sum_b l_b(0) + g^2 A^2 / (2 (1 + g^2 C)) - log(1 + g^2 C) / 2, with A = sum_b l_b'(0), C = -sum_b l_b''(0)
-    (clipped at 0). Exact as g -> 0; the fitted g (0.005-0.03 mag) is far below the per-bin widths u."""
-    A, C, g2 = d1.sum(1), jnp.maximum(-d2.sum(1), 0.0), g ** 2
-    return lp.sum(1) + 0.5 * g2 * A ** 2 / (1.0 + g2 * C) - 0.5 * jnp.log1p(g2 * C)
+def shared_marginal(bt, o, u, w, target_bins, g):
+    """log int N(eps; 0, g^2) prod_b p(rows_b | o_b + eps, u_b, w_b) d eps per sample: the hidden bins share one
+    offset (the star's level over the hidden stretch).
+
+    Adaptive Gauss-Hermite: one Newton step from eps = 0 gives the posterior mode eps* = g^2 A / (1 + g^2 C) and sd
+    s = g / sqrt(1 + g^2 C) (A, C: first and minus second derivative of the summed bin log predictive, C clipped at
+    0); the integrand is evaluated exactly at eps* + sqrt(2) s z_j and reweighted by prior / proposal. Exact for a
+    Gaussian integrand; the nodes carry no gradient (any placement gives a valid estimate).
+    Two cheaper variants failed: a second-order expansion in eps is unbounded as a training objective where the
+    summed curvature is not negative (the model found that within 500 steps), and Gauss-Hermite on the prior
+    misses the likelihood peak, which is ~1/sqrt(C) ~ 0.003 mag wide against g ~ 0.02."""
+    _, A, d2 = _shift_derivs(bt, o, u, w, target_bins)
+    C = jnp.maximum(-d2, 0.0)
+    g2 = g ** 2
+    mu = jax.lax.stop_gradient(g2 * A / (1.0 + g2 * C))
+    s = jax.lax.stop_gradient(jnp.sqrt(g2 / (1.0 + g2 * C)))
+    eps = mu[:, None] + np.sqrt(2.0) * s[:, None] * EPS_Z[None]                          # (B, K)
+    lp = jax.vmap(lambda e: bin_logpred(bt, o + e[:, None], u, w, target_bins)[0].sum(1), 1, 1)(eps)
+    log_prior = -0.5 * eps ** 2 / g2[:, None] - jnp.log(g)[:, None]
+    log_prop = -0.5 * EPS_Z[None] ** 2 * 2.0 - jnp.log(s)[:, None]       # N(eps; mu, s^2) at the nodes, same const
+    return jax.scipy.special.logsumexp(lp + log_prior - log_prop + jnp.log(EPS_W / np.sqrt(np.pi)), 1)
 
 
 def null_logpred(bt, target_bins):
@@ -368,9 +387,8 @@ def null_logpred(bt, target_bins):
 def loss_fn(params, bt, binmask):
     o, u, w, zs = predict(params, bt, binmask)
     if SHARED:
-        lp, d1, d2 = bin_logpred_d2(bt, o, u, w, binmask)
         n = (bt["valid"] & jnp.take_along_axis(binmask, bt["bin"], 1)).sum()
-        return -shared_marginal(lp, d1, d2, shared_sd(params, zs)).sum() / jnp.maximum(n, 1.0)
+        return -shared_marginal(bt, o, u, w, binmask, shared_sd(params, zs)).sum() / jnp.maximum(n, 1.0)
     lp, n = bin_logpred(bt, o, u, w, binmask)
     return -lp.sum() / jnp.maximum(n.sum(), 1.0)
 
@@ -614,8 +632,7 @@ def _eval_step(params, bt, mk):
     lp0 = null_logpred(bt, mk)
     if "g_head" in params:
         # shared-offset predictive: per-sample total in bin 0 so that row sums stay per-star totals
-        _, d1, d2 = bin_logpred_d2(bt, o, u, w, mk)
-        tot = shared_marginal(lp, d1, d2, shared_sd(params, zs))
+        tot = shared_marginal(bt, o, u, w, mk, shared_sd(params, zs))
         lp = lp.at[:, 0].add(tot - lp.sum(1))
     return lp, n, lp0
 
