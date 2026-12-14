@@ -24,6 +24,7 @@ import jax.numpy as jnp
 import numpy as np
 import pandas as pd
 from jax.scipy.stats import norm
+from scipy.special import expit
 
 from . import events as ev
 from . import hiermodel as hm
@@ -210,10 +211,12 @@ def fit_all(T_, th0, inits, glob, S, verbose=True):
     xn, fn, xe, fe, He = (np.stack([o[j] for o in out]) for j in range(5))
     D = xe[:, 4 + S]
     t0_ = xe[:, 5 + S]
-    T = T_MIN + (T_MAX - T_MIN) / (1 + np.exp(-xe[:, 6 + S]))
+    T = T_MIN + (T_MAX - T_MIN) * expit(xe[:, 6 + S])
     covD = np.array([np.linalg.pinv(h)[4 + S, 4 + S] for h in He])
-    return pd.DataFrame(dict(Lambda_joint=fn - fe, D=D, eD=np.sqrt(np.clip(covD, 0, None)), t0=t0_, T=T,
-                             b_null=xn[:, 1], a_null=xn[:, 0]))
+    df = pd.DataFrame(dict(Lambda_joint=fn - fe, D=D, eD=np.sqrt(np.clip(covD, 0, None)), t0=t0_, T=T,
+                           a_evt=xe[:, 0], b_evt=xe[:, 1], b_null=xn[:, 1], a_null=xn[:, 0]))
+    df.attrs["x_evt"], df.attrs["x_null"] = xe, xn
+    return df
 
 
 def scan_inits(p, d, N, years):
@@ -251,11 +254,17 @@ def run(df, d, meta, p, verbose=True):
     return out
 
 
+def save(res, stem):
+    """CSV of the summary plus npz with the full per-star solutions (x = [a, b, log_s, beta, delta_1..S, D, t0, uT])."""
+    res.to_csv(f"{stem}.csv", index=False)
+    np.savez(f"{stem}_x.npz", x_evt=res.attrs["x_evt"], x_null=res.attrs["x_null"], star=res.star.values)
+
+
 def main(table, prefix, n_inj=100, seed=0):
     df, d, meta, p = ev.load_fit(prefix, table)
     print(f"joint fit, null field: N={meta['N']}", flush=True)
     null = run(df, d, meta, p)
-    null.to_csv(f"{prefix}_joint_null.csv", index=False)
+    save(null, prefix + "_joint_null")
     print(null.Lambda_joint.describe().round(2).to_string())
 
     rng = np.random.default_rng(seed)
@@ -265,6 +274,7 @@ def main(table, prefix, n_inj=100, seed=0):
     p2 = hm.fit(p, di, mi["scale"], iters=400, only=ev.STAR_KEYS, verbose=False)
     print("joint fit, injected field ...", flush=True)
     inj = run(dfi, di, mi, p2)
+    save(inj, prefix + f"_joint_inj_field_seed{seed}")
     rec = truth.merge(inj, on="star")
     rec.to_csv(f"{prefix}_joint_inj_seed{seed}.csv", index=False)
     clean = inj[~inj.star.isin(inj_stars)].Lambda_joint.values
