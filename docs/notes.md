@@ -97,3 +97,34 @@
 2. Crowded-field calibration (YZ Cep field sd 2.4): blend/crowding covariates, AFLAGS blend bits.
 3. Gaia DR3 cross-match for the slope-tail stars (known variables, giants, binaries).
 4. Scale out: more fields (Liu's random plane fields), then the masked-autoencoder representation.
+
+## Joint event + null fit (2026-12-14)
+Profile likelihood per star with the plates frozen at the global fit. theta_i = (a, b, log s, beta,
+delta_{i,.}) plus a smoothed box (D, t0, T) with kappa = 0.25 yr edges. Levenberg-Marquardt with a
+Gauss-Newton Hessian through the per-row latents (mu, var0, eta), vmapped over row-bucketed batches
+of stars. Exact 42x42 Hessians were about 50x slower: >10 min for 186 stars, against about 2 min now.
+
+**YZ Cep (blind, field of 186):** rank #1, Lambda_joint = 1745 (next: 104).
+D = 1.095 +/- 0.014 mag, t0 = 1924.3, T = 16.96 yr. Liu 2026: median 1.10 mag, 1924-1940,
+16.4-17.2 yr. The scan's depth bias (0.5 mag) is gone. In the joint solution the star is flat at
+B = 12.05 before and after; the apparent 0.3 mag "step across the Menzel gap" was the null fit
+absorbing the event. The yearly medians of *detections* inside the dip lie above (brighter than) the
+model: that is selection bias, since only the bright tail is detected, and it is exactly what the
+censored likelihood corrects. Hint of a non-box shape (deeper 1926-30, shallower around 1935):
+try trapezoid/asymmetric shapes.
+
+**KIC field, 100 injections (same grid as before):**
+
+| | grid scan on the null fit | joint fit |
+| --- | --- | --- |
+| depth bias (median) | -0.21 mag | **+0.02 mag** |
+| depth scatter (robust sd) | 0.50 mag | **0.10 mag** |
+| completeness at the max-of-field threshold | 96/100 | 93/100 |
+| completeness at the 99% threshold | 99/100 | 97/100 |
+
+- t0 median |dt0| = 0.52 yr; T biased short by 1.6 yr (soft edges plus plate sparsity at the edges).
+- The depth *pull* has robust sd 2.1, so eD is underestimated by about 2x: the errors are
+  conditional on frozen plates and Gauss-Newton. Fix: inflate by the empirical pull, or propagate
+  plate uncertainty.
+- The max of the field's Lambda_joint (96) is set by a few real variables in the field. The
+  threshold should come from a variability-class-aware null, not the raw maximum.
