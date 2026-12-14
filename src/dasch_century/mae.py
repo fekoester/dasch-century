@@ -284,21 +284,25 @@ def heads(params, zb):
     return o, jax.nn.softplus(ru) + 0.005, jax.nn.softplus(rw)
 
 
-G_INIT, G_MAX = 0.01, 0.3
+G_INIT, G_MAX, C_MIN = 0.01, 0.3, 1.0
 
 
-def add_shared_head(params):
-    """Head for g, the sd of an offset shared by all hidden bins of a sample (the star's long-term level over the
-    hidden stretch, unknown once mu0 does not carry it). Starts at g ~ G_INIT, independent of the input."""
+def add_shared_head(params, key=None):
+    """Head for g_W, the sd of an offset shared by all hidden bins of a masked sample: the star's level over the
+    hidden stretch, which the factorised per-bin predictive cannot represent once mu0 does not carry it. A small
+    MLP on the masked star token; output starts at G_INIT."""
     if "g_head" not in params:
         d = params["head"]["W"].shape[0]
+        key = jax.random.PRNGKey(7) if key is None else key
         b0 = float(np.log(G_INIT / (G_MAX - G_INIT)))
-        params = dict(params, g_head=dict(W=jnp.zeros((d, 1)), b=jnp.full((1,), b0)))
+        params = dict(params, g_head=dict(h=dict(W=jax.random.normal(key, (d, d)) / np.sqrt(d), b=jnp.zeros(d)),
+                                          o=dict(W=jnp.zeros((d, 1)), b=jnp.full((1,), b0))))
     return params
 
 
 def shared_sd(params, zs):
-    return G_MAX * jax.nn.sigmoid(_lin(params["g_head"], zs)[..., 0]) + 1e-4
+    gh = params["g_head"]
+    return G_MAX * jax.nn.sigmoid(_lin(gh["o"], jax.nn.gelu(_lin(gh["h"], zs)))[..., 0]) + 1e-4
 
 
 def encode(params, bt, binmask, cfg=CFG):
@@ -334,10 +338,6 @@ def bin_logpred(bt, o, u, w, target_bins):
     return jnp.where(n > 0, lp, 0.0), n
 
 
-K_EPS = 5
-EPS_Z, EPS_W = (jnp.asarray(v, jnp.float32) for v in np.polynomial.hermite.hermgauss(K_EPS))
-
-
 def _shift_derivs(bt, o, u, w, target_bins):
     """Summed log predictive of the target bins and its first two derivatives with respect to a common shift of
     all offsets (forward over forward mode)."""
@@ -348,27 +348,21 @@ def _shift_derivs(bt, o, u, w, target_bins):
     return lp, d1, d2
 
 
-def shared_marginal(bt, o, u, w, target_bins, g):
-    """log int N(eps; 0, g^2) prod_b p(rows_b | o_b + eps, u_b, w_b) d eps per sample: the hidden bins share one
-    offset (the star's level over the hidden stretch).
-
-    Adaptive Gauss-Hermite: one Newton step from eps = 0 gives the posterior mode eps* = g^2 A / (1 + g^2 C) and sd
-    s = g / sqrt(1 + g^2 C) (A, C: first and minus second derivative of the summed bin log predictive, C clipped at
-    0); the integrand is evaluated exactly at eps* + sqrt(2) s z_j and reweighted by prior / proposal. Exact for a
-    Gaussian integrand; the nodes carry no gradient (any placement gives a valid estimate).
-    Two cheaper variants failed: a second-order expansion in eps is unbounded as a training objective where the
-    summed curvature is not negative (the model found that within 500 steps), and Gauss-Hermite on the prior
-    misses the likelihood peak, which is ~1/sqrt(C) ~ 0.003 mag wide against g ~ 0.02."""
-    _, A, d2 = _shift_derivs(bt, o, u, w, target_bins)
-    C = jnp.maximum(-d2, 0.0)
-    g2 = g ** 2
-    mu = jax.lax.stop_gradient(g2 * A / (1.0 + g2 * C))
-    s = jax.lax.stop_gradient(jnp.sqrt(g2 / (1.0 + g2 * C)))
-    eps = mu[:, None] + np.sqrt(2.0) * s[:, None] * EPS_Z[None]                          # (B, K)
-    lp = jax.vmap(lambda e: bin_logpred(bt, o + e[:, None], u, w, target_bins)[0].sum(1), 1, 1)(eps)
-    log_prior = -0.5 * eps ** 2 / g2[:, None] - jnp.log(g)[:, None]
-    log_prop = -0.5 * EPS_Z[None] ** 2 * 2.0 - jnp.log(s)[:, None]       # N(eps; mu, s^2) at the nodes, same const
-    return jax.scipy.special.logsumexp(lp + log_prior - log_prop + jnp.log(EPS_W / np.sqrt(np.pi)), 1)
+def shared_loss(params, bt, binmask, o, u, w, zs):
+    """Per-sample NLL of the shared shift of the hidden bins under eps ~ N(0, g^2): the Newton estimate
+    eps_hat = A / C (A, C: first and minus second derivative of the summed bin log predictive at 0, C >= C_MIN) with
+    sampling variance 1/C, so eps_hat ~ N(0, g^2 + 1/C). Inputs carry no gradient: only the g head learns, and the
+    factorised predictive cannot be changed through this term.
+    (Two joint objectives were tried first and failed: a second-order expansion of the eps-marginal is unbounded
+    where the summed curvature is not negative, and a Newton-centred adaptive quadrature overshoots where censored
+    bins make l(eps) one-sided.)"""
+    sg = jax.lax.stop_gradient
+    _, A, d2 = _shift_derivs(bt, sg(o), sg(u), sg(w), binmask)
+    C = jnp.maximum(-d2, C_MIN)
+    eh = A / C
+    v = shared_sd(params, sg(zs)) ** 2 + 1.0 / C
+    has = (bt["valid"] & jnp.take_along_axis(binmask, bt["bin"], 1)).any(1)
+    return jnp.where(has, 0.5 * (eh ** 2 / v + jnp.log(v)), 0.0), eh, 1.0 / C
 
 
 def null_logpred(bt, target_bins):
@@ -386,9 +380,8 @@ def null_logpred(bt, target_bins):
 
 def loss_fn(params, bt, binmask):
     o, u, w, zs = predict(params, bt, binmask)
-    if SHARED:
-        n = (bt["valid"] & jnp.take_along_axis(binmask, bt["bin"], 1)).sum()
-        return -shared_marginal(bt, o, u, w, binmask, shared_sd(params, zs)).sum() / jnp.maximum(n, 1.0)
+    if SHARED:      # trunk and per-bin heads frozen (see train): fit the g head only
+        return shared_loss(params, bt, binmask, o, u, w, zs)[0].mean()
     lp, n = bin_logpred(bt, o, u, w, binmask)
     return -lp.sum() / jnp.maximum(n.sum(), 1.0)
 
@@ -439,6 +432,29 @@ def evaluate(params, data, idx, B=16, seed=123):
         out.append(np.column_stack([bi, np.asarray(lp.sum(1)), np.asarray(lp0.sum(1)), np.asarray(n.sum(1))]))
     r = np.concatenate(out)
     return pd.DataFrame(dict(star=r[:, 0].astype(int), lp_mae=r[:, 1], lp_null=r[:, 2], n_masked=r[:, 3]))
+
+
+@jax.jit
+def _shared_eval_step(params, bt, mk):
+    o, u, w, zs = predict(params, bt, mk)
+    l, eh, v0 = shared_loss(params, bt, mk, o, u, w, zs)
+    return l, eh, v0, shared_sd(params, zs)
+
+
+def evaluate_shared(params, data, idx, B=16, seed=123):
+    """Calibration of the shared shift on fixed masks: pull z^2 = eps_hat^2 / (g^2 + 1/C) should be chi2_1."""
+    masks = fixed_masks(data, idx, seed)
+    out = []
+    for s in range(0, len(idx), B):
+        bi = idx[s:s + B]
+        bt = {k: jnp.asarray(v) for k, v in data.batch(bi).items()}
+        out.append(np.column_stack([np.asarray(x) for x in _shared_eval_step(params, bt, jnp.asarray(masks[s:s + B]))]))
+    r = np.concatenate(out)
+    l, eh, v0, g = r.T
+    z2, z20 = eh ** 2 / (g ** 2 + v0), eh ** 2 / v0
+    return dict(g_loss=float(l.mean()), g_median=float(np.median(g)),
+                p95=float(np.mean(z2 > 3.841)), p99=float(np.mean(z2 > 6.635)), p999=float(np.mean(z2 > 10.83)),
+                p99_g0=float(np.mean(z20 > 6.635)))
 
 
 # ----------------------------------------------------------------------------------------------
@@ -630,10 +646,6 @@ def _eval_step(params, bt, mk):
     o, u, w, zs = predict(params, bt, mk)
     lp, n = bin_logpred(bt, o, u, w, mk)
     lp0 = null_logpred(bt, mk)
-    if "g_head" in params:
-        # shared-offset predictive: per-sample total in bin 0 so that row sums stay per-star totals
-        tot = shared_marginal(bt, o, u, w, mk, shared_sd(params, zs))
-        lp = lp.at[:, 0].add(tot - lp.sum(1))
     return lp, n, lp0
 
 
@@ -649,6 +661,10 @@ def train(out_prefix, paths, steps=4000, B=16, lr=1e-3, seed=0, eval_every=250, 
         params = add_shared_head(params)
     sched = optax.warmup_cosine_decay_schedule(0.0, lr, 200, steps, lr * 0.02)
     opt = optax.chain(optax.clip_by_global_norm(1.0), optax.adamw(sched, weight_decay=1e-4))
+    if SHARED:
+        labels = {k: ("g" if k == "g_head" else "frozen") for k in params}
+        labels = jax.tree_util.tree_map_with_path(lambda path, _: labels[path[0].key], params)
+        opt = optax.multi_transform({"g": opt, "frozen": optax.set_to_zero()}, labels)
     state = opt.init(params)
 
     @jax.jit
@@ -680,6 +696,8 @@ def train(out_prefix, paths, steps=4000, B=16, lr=1e-3, seed=0, eval_every=250, 
                            val_nll=float(-ev.lp_mae.sum() / ev.n_masked.sum()),
                            val_null_nll=float(-ev.lp_null.sum() / ev.n_masked.sum()),
                            val_gain_nats_per_row=float(d_nll), t=time.time() - t0)
+                if SHARED:
+                    rec.update(evaluate_shared(params, data, va))
                 log.append(rec)
                 print(json.dumps({kk: (round(v, 4) if isinstance(v, float) else v) for kk, v in rec.items()}),
                       flush=True)
