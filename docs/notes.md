@@ -474,3 +474,39 @@ $x_b=o_b+\epsilon+\eta_b$, with $\epsilon\sim\mathcal N(0,g_W^2)$ predicted by t
 masked stretch.
 - Train with nested quadrature over $\epsilon$ outside and $x_b$ inside.
 - At search time, marginalise $\epsilon$ under the null instead of maximising over it.
+
+## v3 shape comparison (2026-12-15, 05:50 JST)
+
+Completeness at the field's 99% threshold, for injections with ≥ 10 detections in the event core
+(`figures/search/fig_shapes.png`):
+
+| shape | joint | v1 | v2 noleak | v3 raw | v3 recalibrated |
+|---|---|---|---|---|---|
+| box (107) | 76% | 77% | **80%** | 4% | 75% |
+| asymmetric dip (75) | 52% | 55% | 56% | 7% | **59%** |
+| recurring eclipses (179) | **41%** | 37% | **41%** | 2% | 35% |
+| ramp + plateau (180) | **54%** | 41% | 44% | 10% | 45% (deep bin: 72% vs v2 63%, joint 92%) |
+
+**Raw v3 is useless for detection.** The heavy-tailed head/tail windows of real stars push the
+per-field 99% threshold of $S_{\max}$ into the hundreds.
+
+**Recalibrated v3 is about level with v2.**
+- The recalibrated span windows alone give per-field thresholds of 27.0 (f330p30) and 23.8
+  (f110p35), against v2's 17.9 and 21.8.
+- v3 puts more evidence into injected events, as with YZ Cep ($S$ ×9), but also into the long-term
+  wander of real stars. The field-relative ranking barely moves.
+- Lesson: $S$ on a known event is not the metric. Only the rank against the same field's real stars
+  is.
+
+**Head/tail windows on their own detect 42% of ramps.** Combining span and head/tail windows
+by their per-family tail probabilities (1% real-star rate) gives ramps 46.7%, box 75.7%,
+asym 54.7%, periodic 34.1%.
+- The ramp gap to the joint fit stays.
+- Ramps whose plateau covers more than 60% of the rows are never tested by an end window, because
+  of `MAX_FRAC`.
+
+**Verdict.** v2 (noleak) is the best search model so far, and the cheapest.
+- The v3 changes are right in principle: the leak is gone and the event estimates are honest
+  (YZ Cep $D=0.75$ vs 0.50).
+- They only pay off once the predictive represents the shared level, through the rank-1 term
+  described above. Retraining with that term is the next modelling step.
