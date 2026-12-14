@@ -85,7 +85,7 @@ def main():
             continue
         gg = g.groupby(pd.cut(g.D_true, bins), observed=False)
         ax.plot(xm, gg.det_joint.mean(), "o-", color=ORANGE, ms=4, lw=1.6, label="joint box fit")
-        for (mp, name), c in zip(models, (BLUE, AQUA)):
+        for (mp, name), c in zip(models, (BLUE, AQUA, "#8e44ad")):
             if f"det_{mp}" in g:
                 ax.plot(xm, gg[f"det_{mp}"].mean(), "o-", color=c, ms=4, lw=1.6, label=name)
         ax.set_xscale("log")
