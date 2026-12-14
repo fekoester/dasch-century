@@ -30,9 +30,10 @@ calibrated null.
 
 Usage:
   python -m dasch_century.mae build <table.parquet> <fit_prefix>         -> <fit_prefix>_mae.npz
-  python -m dasch_century.mae train <out_prefix> <field_mae.npz> [...]   -> <out_prefix>_params.pkl, _log.csv, _val.csv
-  python -m dasch_century.mae analyze <out_prefix> <n> <mae.npz x n> <noise.json x n>
-                                       -> _analysis.csv (MAE vs GP vs null per val star), _embeddings.npz
+  python -m dasch_century.mae train <out_prefix> <field_mae.npz>... [--steps N] [--val-fields i,j]
+                                       -> <out_prefix>_params.pkl, _log.csv, _val.csv
+  python -m dasch_century.mae analyze <out_prefix> <field_mae.npz>... --kernels <noise.json>... [--val-fields i,j]
+                                       -> _analysis.csv (MAE vs GP baselines vs null per val star), _embeddings.npz
 """
 import json
 import pickle
@@ -304,7 +305,11 @@ def load_params(path):
         return pickle.load(f)["params"]
 
 
-def split(data, frac_val=0.15, seed=0):
+def split(data, frac_val=0.15, seed=0, val_fields=None):
+    """Random star split, or whole held-out fields (val_fields: field indices) when given."""
+    if val_fields:
+        va = np.isin(data.field, list(val_fields))
+        return np.flatnonzero(~va), np.flatnonzero(va)
     rng = np.random.default_rng(seed)
     perm = rng.permutation(data.N)
     nv = int(frac_val * data.N)
@@ -365,42 +370,88 @@ def _bin_offset_posterior(bt, visible_bins):
     return m, v, n
 
 
-def gp_predict(m, v, n, binmask, kp):
-    """GP regression of bin offsets (kernel kp, zero mean = the null) from visible non-empty bins
-    to every bin. Returns predictive mean and sd (latent offset, without observation noise)."""
-    from .noise import kernel
-    t = T_LO + BIN * (np.arange(NB) + 0.5)
-    Kall = kernel(t[:, None] - t[None, :], **kp)
+GP_A = np.geomspace(1e-5, 0.3, 14)                      # mag^2, per-star REML grid
+GP_L = np.array([0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0])  # yr
+_TB = T_LO + BIN * (np.arange(NB) + 0.5)
+_DT = np.abs(_TB[:, None] - _TB[None, :])
+
+
+def _gp_level(Ko, y, level=False):
+    """Cholesky pieces for a GP on y. level=True: unknown constant level with a flat prior
+    (universal kriging; REML evidence); level=False: zero mean, i.e. the null's a_i + b_i t (ML evidence)."""
+    L = np.linalg.cholesky(Ko)
+    sol = lambda r: np.linalg.solve(L.T, np.linalg.solve(L, r))
+    one = np.ones(len(y))
+    Ki_y, Ki_1 = sol(y), sol(one)
+    h = one @ Ki_1
+    beta = (one @ Ki_y) / h if level else 0.0
+    Ki_r = Ki_y - beta * Ki_1
+    ev = -0.5 * (y - beta) @ Ki_r - np.log(np.diag(L)).sum() - (0.5 * np.log(h) if level else 0.0)
+    return beta, Ki_r, Ki_1, h, sol, ev
+
+
+def _gp_one(m, v, obs, K, level=False):
+    """GP prediction at all bins from the visible bins (R&W eq. 2.42 for the level term)."""
+    Ko = K[np.ix_(obs, obs)] + np.diag(v[obs])
+    beta, Ki_r, Ki_1, h, sol, ev = _gp_level(Ko, m[obs], level)
+    Ks = K[:, obs]
+    o = beta + Ks @ Ki_r
+    var = np.diag(K) - np.einsum("ij,ji->i", Ks, sol(Ks.T))
+    if level:
+        var = var + (1.0 - Ks @ Ki_1) ** 2 / h
+    return o, np.sqrt(np.clip(var, 1e-8, None)), ev
+
+
+def gp_predict(m, v, n, binmask, kp=None, level=False):
+    """GP regression of bin offsets from visible non-empty bins to every bin, on top of the null.
+    kp given: field kernel, short component only, k = A_s exp(-dt/l_s). The near-constant long component
+    (l_l = 200 yr) is the per-star offset that a_i already absorbs (it only inflated the predictive variance).
+    kp None: per-star kernel A exp(-dt/l) with (A, l) chosen by maximum evidence on the visible bins; the grid
+    reaches A = 1e-5 mag^2, so the null is (almost) nested. level: also fit a free constant level."""
     o, u = np.zeros(binmask.shape), np.zeros(binmask.shape)
     for j in range(binmask.shape[0]):
         obs = (~binmask[j]) & (n[j] > 0)
-        Ko = Kall[np.ix_(obs, obs)] + np.diag(v[j, obs])
-        Ks = Kall[:, obs]
-        A = np.linalg.solve(Ko, np.column_stack([m[j, obs], Ks.T]))
-        o[j] = Ks @ A[:, 0]
-        u[j] = np.sqrt(np.clip(np.diag(Kall) - np.einsum("ij,ji->i", Ks, A[:, 1:]), 1e-8, None))
+        if obs.sum() < 3:
+            u[j] = 1e-3
+            continue
+        if kp is not None:
+            o[j], u[j], _ = _gp_one(m[j], v[j], obs, kp["A_s"] * np.exp(-_DT / kp["l_s"]), level)
+            continue
+        best = None
+        for l_ in GP_L:
+            E = np.exp(-_DT / l_)
+            for A in GP_A:
+                Ko = A * E[np.ix_(obs, obs)] + np.diag(v[j, obs])
+                reml = _gp_level(Ko, m[j, obs], level)[-1]
+                if best is None or reml > best[0]:
+                    best = (reml, A, l_)
+        o[j], u[j], _ = _gp_one(m[j], v[j], obs, best[1] * np.exp(-_DT / best[2]), level)
     return o, u
 
 
 def evaluate_gp(data, idx, kps, B=16, seed=123):
-    """Masked-row log predictive of the GP baseline on the same fixed masks as evaluate().
-    kps: drift-kernel parameters per field index."""
+    """Masked-row log predictive of two GP baselines on the same fixed masks as evaluate():
+    lp_gp (field drift kernel, short component + free level) and lp_gpml (per-star REML kernel)."""
     masks = fixed_masks(data, idx, seed)
     out = []
     for s in range(0, len(idx), B):
         bi = idx[s:s + B]
         bt = {k: jnp.asarray(v) for k, v in data.batch(bi).items()}
         mk = masks[s:s + B]
-        m, v, n = (np.asarray(x) for x in _bin_offset_posterior(bt, jnp.asarray(~mk)))
-        o, u = np.zeros_like(m), np.zeros_like(m)
-        for f in np.unique(data.field[bi]):
-            k = data.field[bi] == f
-            o[k], u[k] = gp_predict(m[k], v[k], n[k], mk[k], kps[int(f)])
-        lp, nm = bin_logpred(bt, jnp.asarray(o, jnp.float32), jnp.asarray(u + 1e-3, jnp.float32),
-                             jnp.zeros((len(bi), NB)), jnp.asarray(mk))
-        out.append(np.column_stack([bi, np.asarray(lp.sum(1)), np.asarray(nm.sum(1))]))
+        m, v, n = (np.asarray(x, np.float64) for x in _bin_offset_posterior(bt, jnp.asarray(~mk)))
+        res = [bi]
+        for mode in ("field", "ml"):
+            o, u = np.zeros_like(m), np.zeros_like(m)
+            for f in np.unique(data.field[bi]):
+                k = data.field[bi] == f
+                o[k], u[k] = gp_predict(m[k], v[k], n[k], mk[k], kps[int(f)] if mode == "field" else None)
+            lp, nm = bin_logpred(bt, jnp.asarray(o, jnp.float32), jnp.asarray(u + 1e-3, jnp.float32),
+                                 jnp.zeros((len(bi), NB)), jnp.asarray(mk))
+            res.append(np.asarray(lp.sum(1)))
+        res.append(np.asarray(nm.sum(1)))
+        out.append(np.column_stack(res))
     r = np.concatenate(out)
-    return pd.DataFrame(dict(star=r[:, 0].astype(int), lp_gp=r[:, 1], n_masked=r[:, 2]))
+    return pd.DataFrame(dict(star=r[:, 0].astype(int), lp_gp=r[:, 1], lp_gpml=r[:, 2], n_masked=r[:, 3]))
 
 
 @jax.jit
@@ -411,9 +462,9 @@ def _eval_step(params, bt, mk):
     return lp, n, lp0
 
 
-def train(out_prefix, paths, steps=4000, B=16, lr=1e-3, seed=0, eval_every=250):
+def train(out_prefix, paths, steps=4000, B=16, lr=1e-3, seed=0, eval_every=250, val_fields=None):
     data = Data(paths)
-    tr, va = split(data, seed=seed)
+    tr, va = split(data, seed=seed, val_fields=val_fields)
     print(f"{data.N} stars ({len(tr)} train / {len(va)} val), {data.n.sum()} rows; config {CFG}", flush=True)
     params = init_params(jax.random.PRNGKey(seed))
     sched = optax.warmup_cosine_decay_schedule(0.0, lr, 200, steps, lr * 0.02)
@@ -475,29 +526,32 @@ def embeddings(params, data, B=16):
     return np.concatenate(out)
 
 
-def analyze(out_prefix, paths, kernels):
+def analyze(out_prefix, paths, kernels, val_fields=None):
     """Validation stars: per-star masked-NLL gain over the null for the MAE and the GP baseline, against the
     star's variability; embeddings of all stars. kernels: list of noise.json paths, one per field."""
     jax.config.update("jax_enable_x64", False)
     data = Data(paths)
-    _, va = split(data)
+    _, va = split(data, val_fields=val_fields)
     params = load_params(f"{out_prefix}_params.pkl")
     kps = {}
     for k, path in enumerate(kernels):
         with open(path) as f:
             kps[k] = {kk: v for kk, v in json.load(f).items() if kk in ("A_s", "l_s", "A_l", "l_l")}
-    ev = evaluate(params, data, va).merge(evaluate_gp(data, va, kps)[["star", "lp_gp"]], on="star")
+    ev = evaluate(params, data, va).merge(evaluate_gp(data, va, kps)[["star", "lp_gp", "lp_gpml"]], on="star")
     ev["name"], ev["field"] = data.names[ev.star], data.field[ev.star]
     ev["log_s"] = data.star["s_log_s"][ev.star]
     ev["b"] = data.star["s_b"][ev.star]
-    for m in ("mae", "gp"):
+    for m in ("mae", "gp", "gpml"):
         ev[f"gain_{m}"] = (ev[f"lp_{m}"] - ev.lp_null) / ev.n_masked
     ev.to_csv(f"{out_prefix}_analysis.csv", index=False)
-    tot = lambda m: (ev[f"lp_{m}"].sum() - ev.lp_null.sum()) / ev.n_masked.sum()
-    print(f"val stars {len(ev)}: gain over null [nats/plate]  MAE {tot('mae'):+.4f}   GP {tot('gp'):+.4f}")
+    tot = lambda g, m: (g[f"lp_{m}"].sum() - g.lp_null.sum()) / g.n_masked.sum()
+    print(f"val stars {len(ev)}: pooled gain over null [nats/plate]  MAE {tot(ev, 'mae'):+.4f}   "
+          f"GP-field {tot(ev, 'gp'):+.4f}   GP-REML {tot(ev, 'gpml'):+.4f}")
     ev["s_q"] = pd.qcut(ev.log_s, 4, labels=["s Q1 (quietest)", "s Q2", "s Q3", "s Q4 (most variable)"])
-    print(ev.groupby("s_q", observed=True)[["gain_mae", "gain_gp"]].median().round(4).to_string())
-    print(f"MAE beats GP on {np.mean(ev.gain_mae > ev.gain_gp):.0%} of val stars")
+    print(ev.groupby("s_q", observed=True).apply(
+        lambda g: pd.Series({m: tot(g, m) for m in ("mae", "gp", "gpml")})).round(4).to_string())
+    for m in ("gp", "gpml"):
+        print(f"MAE beats {m} on {np.mean(ev.gain_mae > ev[f'gain_{m}']):.0%} of val stars")
     E = embeddings(params, data)
     np.savez(f"{out_prefix}_embeddings.npz", E=E, names=data.names, field=data.field,
              log_s=data.star["s_log_s"], b=data.star["s_b"], refmag=data.star["s_refmag"])
@@ -505,12 +559,20 @@ def analyze(out_prefix, paths, kernels):
 
 
 if __name__ == "__main__":
-    cmd, *a = sys.argv[1:]
-    if cmd == "build":
-        build_field(a[0], a[1])
-    elif cmd == "train":
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("cmd", choices=["build", "train", "analyze"])
+    ap.add_argument("args", nargs="+")
+    ap.add_argument("--steps", type=int, default=4000)
+    ap.add_argument("--eval-every", type=int, default=250)
+    ap.add_argument("--val-fields", default="", help="comma-separated field indices held out for validation")
+    ap.add_argument("--kernels", nargs="*", default=[], help="noise.json per field (analyze)")
+    o = ap.parse_args()
+    vf = [int(x) for x in o.val_fields.split(",") if x != ""]
+    if o.cmd == "build":
+        build_field(o.args[0], o.args[1])
+    elif o.cmd == "train":
         jax.config.update("jax_enable_x64", False)    # train in float32 (hiermodel switches x64 on at import)
-        train(a[0], a[1:])
-    elif cmd == "analyze":                             # analyze <out_prefix> <n_fields> <mae.npz>... <noise.json>...
-        n = int(a[1])
-        analyze(a[0], a[2:2 + n], a[2 + n:2 + 2 * n])
+        train(o.args[0], o.args[1:], steps=o.steps, eval_every=o.eval_every, val_fields=vf)
+    else:
+        analyze(o.args[0], o.args[1:], o.kernels, val_fields=vf)

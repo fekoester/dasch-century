@@ -75,8 +75,21 @@ nothing about long-range structure.
 
 1. **Masked NLL** on held-out stars with fixed masks, against:
    - the calibrated null ($\mathcal G$ above);
-   - a GP on the bin offsets with the drift kernel $K$ fitted by `noise.py`. This is the
-     principled linear baseline the transformer has to beat.
+   - GP regression of the masked bin offsets from the visible ones. Each visible bin's offset
+     posterior $x_b\sim\mathcal N(m_b,v_b)$ comes from the censored likelihood on a grid. The GP
+     predictive $(o_b,u_b)$ is scored with the same Gauss–Hermite predictive as the MAE. There are
+     two variants, both zero-mean (the mean is the null's $a_i+b_i\tau$, as for the MAE):
+     - **GP-field:** the short component of the field drift kernel only,
+       $k=A_s e^{-\Delta/l_s}$. The long component ($l_l\approx200$ yr) is a per-star constant
+       that $a_i$ already absorbs. Keeping it, as the first prototype did, only inflated $u_b$.
+     - **GP-ML:** a per-star kernel $A e^{-\Delta/l}$, with $(A,l)$ chosen by maximum evidence
+       $\log\mathcal N(m_{\rm vis}\,|\,0,K+\mathrm{diag}\,v)$ on a grid
+       ($A\in[10^{-5},0.3]$ mag², $l\in\{0.5,\dots,32\}$ yr). The grid reaches $A\to0$, so the
+       null is nested.
+     - A free constant level (universal kriging) is available (`level=True`). It is worse, because
+       it re-estimates what $a_i$ already gives.
+   - Validation is by **whole held-out fields** (`--val-fields`), so the model never sees the field's
+     plates or stars.
 2. **Anomaly search with a learned null.** For a window $W$, let the MAE predict $W$ from the rest
    of the light curve, then fit one free shift on top of its prediction:
    $$S_W=\max_D\log p(\text{rows}_W\,|\,o+D)-\log p(\text{rows}_W\,|\,o).$$
