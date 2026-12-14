@@ -54,15 +54,18 @@ def scan(p, d, N, years, use_censored=True):
 
 
 def inject(df, stars, rng, depth_range=(1.0, 2.5), dur_range=(12, 20), year_range=(1895, 1975),
-           Delta=0.0, w=0.0, log_uniform=False):
-    """Box dimmings into `stars` (Liu 2026 grid by default). Returns modified copy and truth.
+           Delta=0.0, w=0.0, log_uniform=False, shape="box"):
+    """Dimmings into `stars` (boxes on the Liu 2026 grid by default). Returns modified copy and truth.
 
     Detection of the dimmed star follows the selection function of the fitted model:
     P(detected | m) = 1 - Phi((m - lim - Delta)/w), w = 0 being a hard cut at the limit.
     A detected point with m > lim - 0.5 is flagged CTL (censored at lim - 0.5), as in prep.py.
     Rows that were CTL before injection have no magnitude; m ~ U(lim - 0.5, lim) is drawn for them.
     Non-detections stay non-detections (a dimmed star is not easier to see).
-    log_uniform: draw depth and duration log-uniformly in their ranges (for completeness curves)."""
+    log_uniform: draw depth and duration log-uniformly in their ranges (for completeness curves).
+    shape: the dimming is D * f(t) with f from profile(): box, ramp (fade over T, then stays faded),
+    asym (sawtooth: ingress 0.1 T, egress 0.9 T) or periodic (eclipses of width 0.1 T every T years,
+    over the whole archive). Rows with f > 0.01 are modified."""
     df = df.copy()
     truth = []
 
@@ -77,14 +80,17 @@ def inject(df, stars, rng, depth_range=(1.0, 2.5), dur_range=(12, 20), year_rang
         else:
             D, T = rng.uniform(*depth_range), rng.uniform(*dur_range)
         t0 = rng.uniform(year_range[0], year_range[1] - T)
-        sel = (df.star == s) & (df.year >= t0) & (df.year < t0 + T)
+        star = (df.star == s).values
+        f = np.zeros(len(df))
+        f[star] = profile(df.year.values[star], shape, t0, T)
+        sel = pd.Series(f > 0.01, index=df.index)
         good = sel & (df.cens == 0)
         ctl = sel & (df.cens == 1) & np.isclose(df.L, df.limiting_mag_local - hm.CTL_MARGIN)
         idx = np.concatenate([df.index[good], df.index[ctl]])
         lim = df.loc[idx, "limiting_mag_local"].values
         m_old = np.concatenate([df.loc[good, "m"].values,
                                 df.loc[ctl, "limiting_mag_local"].values - hm.CTL_MARGIN * rng.uniform(size=int(ctl.sum()))])
-        m_new = m_old + D
+        m_new = m_old + D * f[df.index.get_indexer(idx)]
         det = detected(m_new, lim)
         is_ctl = det & (m_new > lim - hm.CTL_MARGIN)
         is_good = det & ~is_ctl
@@ -94,10 +100,25 @@ def inject(df, stars, rng, depth_range=(1.0, 2.5), dur_range=(12, 20), year_rang
         df.loc[idx[~is_good], "cens"] = 1
         df.loc[idx[is_ctl], "L"] = lim[is_ctl] - hm.CTL_MARGIN
         df.loc[idx[is_nd], "L"] = lim[is_nd]
-        truth.append(dict(star=s, D_true=D, T_true=T, t0_true=t0, n_in=int(sel.sum()),
-                          n_good_in=int(good.sum()), n_ctl_in=int(ctl.sum()), n_good_after=int(is_good.sum()),
+        truth.append(dict(star=s, shape=shape, D_true=D, T_true=T, t0_true=t0, n_in=int(sel.sum()),
+                          n_good_in=int(good.sum()), n_good_core=int((good & (f > 0.5)).sum()), n_ctl_in=int(ctl.sum()), n_good_after=int(is_good.sum()),
                           n_ctl_after=int(is_ctl.sum()), n_nd_new=int(is_nd.sum())))
     return df, pd.DataFrame(truth)
+
+
+def profile(t, shape, t0, T):
+    """Dimming profile f(t) in [0, 1] (depth fraction)."""
+    x = (t - t0) / T
+    if shape == "box":
+        return ((x >= 0) & (x < 1)).astype(float)
+    if shape == "ramp":
+        return np.clip(x, 0, 1)
+    if shape == "asym":
+        return np.where((x >= 0) & (x < 0.1), x / 0.1, np.where((x >= 0.1) & (x < 1), (1 - x) / 0.9, 0.0))
+    if shape == "periodic":
+        ph = np.mod(t - t0, T) / T
+        return (ph < 0.1).astype(float)
+    raise ValueError(shape)
 
 
 def selection(p):

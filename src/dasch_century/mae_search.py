@@ -17,7 +17,8 @@ Usage:
   python -m dasch_century.mae_search search <params.pkl> <out_prefix> <field_mae.npz>... [--fields i,j]
       -> <out_prefix>_windows.parquet (every window), <out_prefix>_stars.csv (best window per star)
   python -m dasch_century.mae_search inject <table> <fit_prefix> <out_prefix> [--n 100] [--seed 0]
-      -> injected copy of a fitted field (log-uniform depth 0.1-1.5 mag, duration 0.5-20 yr):
+      [--shape box|ramp|asym|periodic]
+      -> injected copy of a fitted field (log-uniform depth 0.1-1.5 mag, duration/period 0.5-20 yr):
          <out>_truth.csv, <out>_mae.npz (star parameters refitted, as in joint.main), <out>_joint.csv
 """
 import argparse
@@ -180,14 +181,52 @@ def search(params, data, idx, out_prefix=None, verbose=True):
 
 def flags(b):
     """Quality flags for a best window: 'vanish' (D at the grid edge: below every plate limit, a lower limit),
-    'nodet' (no good detection in the window: the evidence is non-detections only), 'bright' (refmag < 9:
+    'nodet' (no good detection in the window: the evidence is non-detections only), 'few' (one or two
+    detections carry it: plate defects, false matches, single-epoch outliers), 'bright' (refmag < 9:
     saturation / deblending losses in the DASCH photometry), 'late' (window inside 1970-1990, the sparse
     late plate series)."""
     f = np.where(b.D >= D_COARSE[-1], "vanish,", "")
-    f = np.char.add(f, np.where(b.n_good == 0, "nodet,", ""))
+    f = np.char.add(f, np.where(b.n_good == 0, "nodet,", np.where(b.n_good <= 2, "few,", "")))
     f = np.char.add(f, np.where(b.refmag < 9.0, "bright,", ""))
     f = np.char.add(f, np.where(b.t0 >= 1970.0, "late,", ""))
     return pd.Series(f, index=b.index).str.rstrip(",")
+
+
+def coherence(W, q=0.01, p_veto=1e-4):
+    """Field-coherent windows: (field, L, t0) where improbably many stars have a q-level hit (2S > chi2_1
+    quantile) with the same sign of D, against the field's base rate per sign. Unrelated stars cannot dim or
+    brighten in sync, so these are plate systematics (zero points, limits, plate series).
+    Returns one row per window with counts, binomial tail p and `veto`."""
+    from scipy.stats import binom, chi2
+    hit = 2 * W.S.values > chi2.isf(q, 1)
+    X = W.assign(dim=hit & (W.D.values > 0), bri=hit & (W.D.values < 0))
+    out = []
+    for f, g in X.groupby("field"):
+        c = g.groupby(["L", "t0", "t1"]).agg(n=("S", "size"), n_dim=("dim", "sum"), n_bri=("bri", "sum")).reset_index()
+        for k in ("dim", "bri"):
+            c[f"p_{k}"] = binom.sf(c[f"n_{k}"] - 1, c.n, g[k].mean())
+        c["field"] = f
+        out.append(c)
+    C = pd.concat(out, ignore_index=True)
+    C["veto_dim"], C["veto_bri"] = C.p_dim < p_veto, C.p_bri < p_veto
+    return C
+
+
+def apply_veto(W, C, frac=0.5):
+    """Mark windows covered (>= frac of their length) by a vetoed window of the same field and sign."""
+    v = np.zeros(len(W), bool)
+    for (f, sgn), col in (((None, 1), "veto_dim"), ((None, -1), "veto_bri")):
+        V = C[C[col]]
+        for fld, g in V.groupby("field"):
+            m = (W.field.values == fld) & (np.sign(W.D.values) == sgn)
+            if not m.any():
+                continue
+            a0, a1 = W.t0.values[m], W.t1.values[m]
+            ov = np.zeros(m.sum())
+            for b0, b1 in zip(g.t0.values, g.t1.values):
+                ov = np.maximum(ov, np.clip(np.minimum(a1, b1) - np.maximum(a0, b0), 0, None))
+            v[np.flatnonzero(m)[ov >= frac * (a1 - a0)]] = True
+    return v
 
 
 def calibration(W):
@@ -198,14 +237,14 @@ def calibration(W):
     return {f"P(2S>{q:.2f})": float(np.mean(t > q)) for q in chi2.isf([0.05, 0.01, 0.001], 1)}
 
 
-def inject_field(table, prefix, out, n_inj=100, seed=0, depth_range=(0.1, 1.5), dur_range=(0.5, 20.0)):
+def inject_field(table, prefix, out, n_inj=100, seed=0, depth_range=(0.1, 1.5), dur_range=(0.5, 20.0), shape="box"):
     """Box injections into a fitted field, star parameters refitted on the injected table (as joint.main),
     then the MAE arrays and the joint fit of the injected field, so both searches see identical data."""
     df, d, meta, p = ev.load_fit(prefix, table)
     rng = np.random.default_rng(seed)
     stars = rng.choice(meta["stars"], size=min(n_inj, meta["N"]), replace=False)
     dfi, truth = ev.inject(df, stars, rng, depth_range=depth_range, dur_range=dur_range, log_uniform=True,
-                           **ev.selection(p))
+                           shape=shape, **ev.selection(p))
     truth["t1_true"] = truth.t0_true + truth.T_true
     truth.to_csv(f"{out}_truth.csv", index=False)
     di, mi = hm.build_data(dfi)
@@ -227,9 +266,10 @@ def main():
     ap.add_argument("--stars", default="", help="file with star names (one per line) to search")
     ap.add_argument("--n", type=int, default=100)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--shape", default="box", choices=["box", "ramp", "asym", "periodic"])
     o = ap.parse_args()
     if o.cmd == "inject":
-        inject_field(o.args[0], o.args[1], o.args[2], n_inj=o.n, seed=o.seed)
+        inject_field(o.args[0], o.args[1], o.args[2], n_inj=o.n, seed=o.seed, shape=o.shape)
         return
     jax.config.update("jax_enable_x64", False)
     params = mae.load_params(o.args[0])
