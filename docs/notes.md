@@ -234,6 +234,10 @@ q = 0.05 / 0.01 / 0.001.
    - `coherence()` flags (field, window) cells with a binomial excess of same-sign hits
      ($p<10^{-4}$). That removes 0.4% of windows, and 5 stars' best windows.
    - A looser $p<10^{-3}$ also vetoes 20-yr windows (6% of all windows), so it was not adopted.
+   - **The veto raises completeness.** Applying the real fields' vetoes to the injected stars and
+     re-deriving the 99% thresholds from the vetoed real stars lowers the f330p30 threshold
+     (S 21.4 → 17.8) while barely touching injected events.
+     - box 76.6 → 78.5%, asym 54.7 → 56.0%, periodic 37.4 → 39.1%, ramp 41.1 → 43.9%.
 2. **The late plate series (1973–1989).** 6 of the top 15, mostly non-detection-driven.
 3. **Bright-star losses.** E.g. a 7.5-mag star with zero detections 1889–1897 on 13-mag plates
    (flag `bright`).
