@@ -510,3 +510,29 @@ asym 54.7%, periodic 34.1%.
   (YZ Cep $D=0.75$ vs 0.50).
 - They only pay off once the predictive represents the shared level, through the rank-1 term
   described above. Retraining with that term is the next modelling step.
+
+## Field-relative ranks under v3 (2026-12-15, 06:30 JST)
+
+v3 searches (span plus head/tail windows) of three training fields. Each field is recalibrated on
+its own stars; this is an empirical null, fine for within-field ranks.
+
+| star | field | v1 rank (S / field q99) | v3 recal. rank (S / field q99) | joint |
+|---|---|---|---|---|
+| YZ Cep 1:155573923 | field_yzcep (186) | 3 (27.6 / 28.3 = **0.98**) | **1** (240 / 32.5 = **7.4**) | Λ = 1734 |
+| 3:157265429 | f005p60 (344) | 1 (50.9 / 25.5 = 2.0) | **1** (61.7 / 29.9 = 2.1) | rank 3 |
+| 8:149583472 | f320p50 (178) | 6 | 9–13 (below q99) | rank 5 |
+| 3:157602401 (red, joint's #1–2) | f005p60 | 48 | 4 (31.7 > q99) | rank 2 |
+
+**This is where removing the μ0 leak pays off.**
+- YZ Cep (a 16-yr, 0.8-mag dip) goes from just below the field's 99% point to 7× above it.
+- The joint fit's red star 157602401, missed by v1, enters v3's 1% tail.
+
+**Why the injection test hardly moved.**
+- Injected durations are log-uniform in 0.5–20 yr, so most are short.
+- The refitted $a_i,b_i$ absorb only a small part of a short event. They absorb a lot of a long one.
+
+**The new candidate 157265429** is rank 1 in its field under every null: v1, v3, and the joint fit
+(rank 3).
+
+**The weaker f320p50 candidate** is not robust. It is consistent with the end-of-series drift
+caveat.
