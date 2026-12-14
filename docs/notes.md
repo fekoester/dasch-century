@@ -179,3 +179,75 @@ D = 1.077 ± 0.037 mag; t0 = 1924.21 ± 0.13; t1 = 1941.24 ± 0.11; T = 17.03 ±
 Liu 2026: 1.10 mag, 16.4–17.2 yr.
 
 The depth pulls still have slightly heavy tails: 91% within 2σ against 95% expected.
+
+## Learned-null search, overnight run (2026-12-15, JST)
+
+The MAE (13 fields, f330p30 and f110p35 held out) is used as the null for a windowed shift test,
+$S_W=\max_D\ell_W(D)-\ell_W(0)$ (`mae_search.py`, details in `docs/mae.md`). Everything below is on
+the two held-out fields unless stated otherwise.
+
+**Calibration.** Over 218k windows, $P(2S_W>\chi^2_{1,q})$ = 0.048 / 0.014 / 0.0038 for
+q = 0.05 / 0.01 / 0.001.
+
+**Injection–recovery by shape** (`figures/search/fig_shapes.png`).
+- **Setup:** seed 0, so every shape uses the same stars, depths, durations and epochs. Thresholds
+  are each field's 99% quantile of that method's statistic over its real stars. Only observable
+  injections count (≥ 10 detections where the profile is > 0.5).
+
+| shape | n | joint box fit | MAE (v1) | joint-only / MAE-only |
+|---|---|---|---|---|
+| box | 107 | 76% | 77% | 3 / 4 |
+| asymmetric dip (ingress 0.1T, egress 0.9T) | 75 | 52% | 55% | 4 / 6 |
+| recurring eclipses (width 0.1P) | 179 | 41% | 37% | 12 / 6 |
+| ramp, then plateau to 1990 | 180 | **54%** | 41% | 29 / 5 |
+
+- **The hypothesis that a shape-agnostic learned null beats the box on non-box shapes is not
+  supported.** It ties on transients and loses on persistent and recurring changes. In both losing
+  cases the visible context partly *predicts* the event:
+  - **Plateau:** a faded plateau is visible next to every two-sided window, so the MAE expects the
+    faded level.
+  - **Recurring eclipses:** the other eclipses are in context.
+  - The joint fit instead refits $a_i,b_i$ under each hypothesis and lets the box run to the end
+    of the archive.
+- **Remedy under test (v3):** one-sided windows. Hide everything after (or before) $t$, i.e.
+  forecast from the past alone, with the model trained on such masks (`--tail-frac 0.25`).
+
+**Star-token leak (found on YZ Cep).**
+- **What happens:** for YZ Cep's 1925–41 window the MAE predicts no offset ($o\approx0$) but
+  $u=0.35$ mag per bin. That gives $S=27.6$, against 605.8 with the hierarchical null on the same
+  window ($D=0.50$ vs 0.57).
+- **Not memorisation:** the predicted offset is zero.
+- **The cause:** the star token carries $\log s_i$, $b_i$ and $\beta_i$, which are fitted on all
+  rows. The event inflates $s_i$ to 0.34 mag, and the MAE reads this as "a very variable star".
+- **Remedy under test (v2, `--noleak`):** retrain with those inputs zeroed.
+- **Remaining leak:** $\mu^0$ itself still contains $a_i,b_i,\delta_{i,s}$ fitted with the event.
+  That is why both nulls find $D\approx0.5$ against the joint fit's 1.08.
+
+**Boyajian's star (KIC 8462852).**
+- No episodic event: $S_{\max}=2.75$, all windows $|D|<0.16$ mag.
+- The hierarchical secular slope is $b=0.100$ mag/century: a fade, but smaller than Schaefer's
+  0.164 ± 0.013.
+
+**What the top of the real list is made of** (held-out fields; `results/search_heldout_stars.csv`):
+1. **Field-coherent plate systematics.**
+   - In f330p30, 10 of the 11 stars with a 1%-level hit in the 1980.5 window brighten.
+   - `coherence()` flags (field, window) cells with a binomial excess of same-sign hits
+     ($p<10^{-4}$). That removes 0.4% of windows, and 5 stars' best windows.
+   - A looser $p<10^{-3}$ also vetoes 20-yr windows (6% of all windows), so it was not adopted.
+2. **The late plate series (1973–1989).** 6 of the top 15, mostly non-detection-driven.
+3. **Bright-star losses.** E.g. a 7.5-mag star with zero detections 1889–1897 on 13-mag plates
+   (flag `bright`).
+4. **Few-point outliers.** 1–2 detections 2–3 mag too bright in one bin (flag `few`).
+5. **Small, precise, star-specific multi-year shifts** (0.04–0.3 mag).
+   - Colour or magnitude coherence across the field? No: same-tercile stars have median z ≈ 0.
+   - The plate-series test (`scripts/series_check.py`) asks whether independent telescopes see the
+     shift at the same time.
+   - **Consistent across series:**
+     - 6:127122013, +0.169 ± 0.025 mag in 1941–45 (5 series, homogeneity p = 0.35)
+     - 6:126303894, −0.152 ± 0.027 mag in 1923–27 (p = 0.36)
+     - 6:126063467, −0.28 ± 0.05 mag in 1967–69 (p = 0.54)
+     - 7:132568914, −0.065 ± 0.007 mag in 1917–33 (p = 0.27)
+   - **Series-specific (p ≤ 10⁻³), so artefacts:**
+     - 7:132436178: two detection clusters 3.5 mag apart, which looks like a neighbour mismatch
+     - 7:132398228
+     - 6:127141921
