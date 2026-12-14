@@ -64,3 +64,36 @@
 - Recovered parameters: median |dt0| = 0.4 yr, dT = -0.4 yr, dD = -0.14 mag.
 - 59% of the in-window good detections become censored after injection, so most of the signal is
   in the censored rows (a detections-only ablation is in events.py).
+
+## Full-field results (2026-12-14)
+**KIC 8462852 field (447 stars, 1.78M rows; fit converged in about 8 min on CPU)**
+- Slope z-scores: median +0.24, robust sd 1.11; |z| > 3 for 75 of 447 stars. Calibrated in the
+  core; the tail holds the candidates.
+- Injection-recovery, 100 box dimmings (1.0-2.5 mag, 12-20 yr, 1895-1975), refit of the star blocks
+  with plates frozen:
+
+  | threshold (quantile of non-injected Lambda) | censored likelihood | detections only |
+  | --- | --- | --- |
+  | 95% | 99/100 | 90/100 |
+  | 99% | 99/100 | 75/100 |
+  | 100% (max of field) | **96/100** | **57/100** |
+
+  **The censored rows carry most of the information.**
+- Timing is recovered well; the outliers sit at the Menzel gap. Depth is systematically
+  *underestimated* (many 1.5 mag injections recovered at 0.5-0.75), because the null fit has already
+  absorbed part of the event into a_i, s_i and delta_{i,s}.
+
+**YZ Cep field (195 stars, |b| = 0.37 deg, crowded)**
+- Blind: YZ Cep ranks **#1 of 186** (Lambda = 597; the next star has 67). Event t0 = 1925.0, T = 16 yr
+  (Liu 2026: 1924-1940, 16.4-17.2 yr). Depth on the grid is 0.5 mag (Liu: 1.1 mag), the same
+  absorption bias.
+- Slope calibration is worse here: robust sd 2.38. Crowding and blends at low latitude call for
+  more structure (blend flags as covariates, or a per-star robust scale).
+
+## Next
+1. **Joint event + null fit** (profile likelihood): refit a_i, s_i, delta_{i,s} *with* the event
+   term, for the top candidates and all injections. This should fix the depth bias, and possibly
+   the event-vs-series degeneracy.
+2. Crowded-field calibration (YZ Cep field sd 2.4): blend/crowding covariates, AFLAGS blend bits.
+3. Gaia DR3 cross-match for the slope-tail stars (known variables, giants, binaries).
+4. Scale out: more fields (Liu's random plane fields), then the masked-autoencoder representation.
