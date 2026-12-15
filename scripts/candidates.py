@@ -23,8 +23,9 @@ plt.rcParams.update({"axes.spines.top": False, "axes.spines.right": False, "axes
                      "xtick.color": INK2, "ytick.color": INK2, "font.size": 8, "figure.dpi": 150})
 
 
-def clean_best(W, C):
-    W = W.assign(vetoed=ms.apply_veto(W, C))
+def clean_best(W, C, scale=None):
+    W = W.rename(columns={"S_raw": "S_nog"})  # v4 windows carry S_raw = S before the grid-edge cap
+    W = W.assign(vetoed=ms.apply_veto(W, C, scale=scale))
     keep = W[~W.vetoed]
     best = keep.loc[keep.groupby("star").S.idxmax()].rename(columns={"S": "S_clean"})
     raw = W.groupby("star").S.max().rename("S_raw")
@@ -77,6 +78,8 @@ def main():
     ap.add_argument("--heldout", nargs="*", default=[])
     ap.add_argument("--top", type=int, default=16)
     ap.add_argument("--p-veto", type=float, default=1e-4)
+    ap.add_argument("--veto-scale", type=float, default=None,
+                    help="a vetoed window only vetoes windows >= 1/scale of its length (phase 1 uses 4)")
     o = ap.parse_args()
     jax.config.update("jax_enable_x64", False)
 
@@ -85,7 +88,7 @@ def main():
     V = C[C.veto_dim | C.veto_bri].assign(fname=lambda d: [o.fields[f] for f in d.field])
     print(f"{len(W)} windows, {W.star.nunique()} stars; vetoed (field-coherent) windows: {len(V)}")
     print(V[["fname", "L", "t0", "t1", "n", "n_dim", "n_bri"]].to_string(index=False))
-    B = clean_best(W, C)
+    B = clean_best(W, C, o.veto_scale)
     B["fname"] = [o.fields[f] for f in B.field]
     B["heldout"] = B.fname.isin(o.heldout)
     data = mae.Data(o.npz)
@@ -111,6 +114,9 @@ def main():
 
     sel = B[(B.flag.fillna("") == "")].head(o.top)
     n = len(sel)
+    if n == 0:
+        print("no unflagged candidates; no figure")
+        return
     nc = 4
     fig, axs = plt.subplots(int(np.ceil(n / nc)), nc, figsize=(13, 2.6 * np.ceil(n / nc)), constrained_layout=True,
                             squeeze=False)

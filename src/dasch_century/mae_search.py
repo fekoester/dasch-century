@@ -237,8 +237,11 @@ def coherence(W, q=0.01, p_veto=1e-4):
     return C
 
 
-def apply_veto(W, C, frac=0.5):
-    """Mark windows covered (>= frac of their length) by a vetoed window of the same field and sign."""
+def apply_veto(W, C, frac=0.5, scale=None):
+    """Mark windows covered (>= frac of their length) by a vetoed window of the same field and sign.
+    scale: if set, a vetoed window only vetoes windows at least 1/scale of its own length; coherence is
+    scale-specific, and a field-wide long-term drift (e.g. a vetoed 1945-1990 tail) must not swallow every short
+    window inside it."""
     v = np.zeros(len(W), bool)
     for (f, sgn), col in (((None, 1), "veto_dim"), ((None, -1), "veto_bri")):
         V = C[C[col]]
@@ -249,7 +252,10 @@ def apply_veto(W, C, frac=0.5):
             a0, a1 = W.t0.values[m], W.t1.values[m]
             ov = np.zeros(m.sum())
             for b0, b1 in zip(g.t0.values, g.t1.values):
-                ov = np.maximum(ov, np.clip(np.minimum(a1, b1) - np.maximum(a0, b0), 0, None))
+                o_ = np.clip(np.minimum(a1, b1) - np.maximum(a0, b0), 0, None)
+                if scale:
+                    o_ = np.where(scale * (a1 - a0) >= b1 - b0, o_, 0)
+                ov = np.maximum(ov, o_)
             v[np.flatnonzero(m)[ov >= frac * (a1 - a0)]] = True
     return v
 
