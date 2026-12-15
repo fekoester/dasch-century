@@ -1,0 +1,7 @@
+nominal tail fractions: 0.05 / 0.01 / 0.001
+                         field  n_stars    t05    t01   t001  Smax_q50  Smax_q99
+REF v4_heldout_windows.parquet      418 0.0430 0.0123 0.0032       NaN       NaN
+                 p1_p1_f104m08      387 0.0416 0.0113 0.0028    5.9447   15.8458
+                 p1_p1_f111m18      557 0.0572 0.0185 0.0051    6.3858   18.0897
+                 p1_p1_f280m03      141 0.0413 0.0120 0.0035    5.4914   25.1784
+                    NEW pooled     1085 0.0492 0.0150 0.0040       NaN       NaN
