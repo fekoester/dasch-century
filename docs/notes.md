@@ -1059,3 +1059,77 @@ before. Two more stars carry labels:
   normal, the opposite pairing to f359p64, and the bright level switches off with the 1981 plate
   solutions. "Multi-series consistent" counts dnb and dny as independent series, but they are one Damon
   camera network. The series check should group dnb/dnr/dny, as it should the patrol cameras.
+
+## Cross-fitting the 11 training fields (16 Dec, 04:25–08:50 JST)
+
+**Models** (`scripts/crossfit.sh`):
+- Each fold model is the v3 recipe (12k steps) plus the v4 g head (4k steps).
+- It is trained on one fold plus the two validation fields:
+  - fold A = kic846, f100p20, f285p15, f320p50, f255p40, f350p60;
+  - fold B = yzcep, f005p60, f045p45, f270p60, f020p30.
+- Each model then scores the other fold.
+- Training took 59 + 56 min and the two searches ran in parallel for 90 min.
+
+**Calibration** (`results/cf/gate.txt`; span windows, nominal 0.05 / 0.01 / 0.001):
+
+| field | stars | 95% | 99% | 99.9% |
+|---|---|---|---|---|
+| pooled, 11 fields | 2844 | 0.053 | 0.017 | 0.0048 |
+| worst: f285p15 (\|b\| = 15°) | 250 | 0.076 | 0.028 | 0.0092 |
+| best: f020p30 | 119 | 0.033 | 0.008 | 0.0016 |
+| ref.: v4 on held-out | 418 | 0.043 | 0.012 | 0.0032 |
+| ref.: phase 1, 50 fields | 9451 | 0.047 | 0.014 | 0.0038 |
+
+- Each fold model saw only about half the data, so a slightly hotter tail is expected.
+- The pooled values are close to those of the |b| < 5° phase-1 fields.
+- Candidate thresholds are per field, so this is absorbed.
+
+**YZ Cep (positive control) under a model that never saw it:**
+- It ranks #1 of 186 with span S = 152.6, against 31.7 for the next star.
+- The window is 1925–41 with D = +0.77, matching Liu 2026 (1924–40).
+- Its best window overall is the head window 1885–1925 (S = 177, D = −0.78): the complement of the dimming,
+  which also fits because the model's baseline sits between the two levels.
+
+**A vetting bug found with YZ Cep.**
+- `series_check.verdict` called YZ Cep "blend/misID: two levels" in both windows:
+  - in the span window, the depth varies through the event, so the in-window plates sit at two levels;
+  - in the head window, the post-1941 recovery puts ≥ 10 out-of-window plates at the window's level.
+- In the span window all 6 series are fainter at > 2σ (ac +0.92, rh +1.01, mc +1.08, md +0.68, ai +0.55,
+  i +0.40) and the detection fraction collapses (z = −34). This is the published event.
+- **Fix:** strong coherence across independent telescopes (≥ 3 series at 2σ with the same sign, and all but at
+  most one series) now overrides the two-level test. The span window then reads "multi-series consistent"
+  (`results/cf/yzcep_span_vet.csv`).
+- **Effect on earlier results:** every other "two levels" candidate in phase 1 and the cross-fit has at most
+  2 coherent series, so no verdict changed (`scripts/rebimodal.py` re-applies the rule to an existing table).
+  Nothing YZ Cep-like was hidden.
+- I also tried a simultaneity statistic, `bm_mixed_frac`: the fraction of in-window detections in years where
+  both levels coexist.
+  - It separates a box event's recovery from a blend.
+  - The patrol-camera misIDs (f084p47, f015p78, f164p31) also score low (0.0–0.19), because the fine series
+    barely overlap those years.
+  - It is therefore reported but not used.
+- The candidate list still shows YZ Cep through its head window, now labelled "PSF-dependent blend". Still to
+  do: when a span window has S ≥ 0.8 S_best, vet the span window, which is the natural description of a
+  box event.
+
+**Training-field candidates** (`results/cf/cf_all_vet.csv`, 55 vetted):
+- Verdicts: two levels 16, too few detections 9, single series 8, series-inconsistent 8, non-detection
+  fades 8, multi-series 5 (+1 blend risk), PSF blend 1.
+- Apart from YZ Cep, the multi-series list is near threshold (0.57–1.14× q99) and includes 157265429.
+
+**3:157265429 (yesterday's field-3 candidate) has a Gaia identity.**
+- The Gaia DR3 query that failed before now works: source 428296445162849920 at 2.3″, G = 12.00,
+  BP−RP = 1.14, parallax 6.825 ± 0.010 mas (146 pc), RUWE 0.88.
+- GSP-Phot gives Teff = 5016 K and log g = 4.57; ESP-HS gives type K. M_G = 6.2, so this is a K2–K3 main-sequence
+  dwarf, not a giant.
+- `phot_variable_flag` = VARIABLE. The classifier's best class is RS, with a very low score (0.003). There is
+  no Hα emission (EW +0.03 Å).
+- Under the cross-fit null its score is only 1.07× the field q99, against 2.0–2.9× under v1/v3/lofo3. The
+  v4 g head absorbs shared-level offsets, which shrinks S for slow, low-amplitude events.
+- Interpretation: a nearby, Gaia-variable K dwarf makes **magnetic activity** the mundane explanation.
+  - Spot cycles in active K dwarfs (BY Dra / RS CVn-like) produce decade-scale B-band changes of
+    0.1–0.3 mag, with asymmetric rise and decay.
+  - This now outranks the dusty-occulter reading in the plate-level section above. The event is real on
+    the pixels, but it is probably stellar activity, not an anomaly.
+  - What would tell them apart: a Gaia epoch light curve or TESS rotation/flares (activity), or a colour
+    change. Spots redden only weakly in B−V; grey dust is achromatic.

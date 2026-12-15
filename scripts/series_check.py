@@ -145,7 +145,32 @@ def bimodal(df, star, t0, t1, D, tol=0.4):
     beyond = np.sign(D) * r > abs(D) / 2      # past the half-way level, towards D
     g = lambda m: float(beyond[m].mean()) if m.sum() else np.nan
     return dict(bm_at0_in=f(w, 0.0), bm_atD_in=f(w, D), bm_atD_out=f(~w, D),
-                bm_half_in=g(w), bm_half_out=g(~w), bm_n_half_out=int(beyond[~w].sum()))
+                bm_half_in=g(w), bm_half_out=g(~w), bm_n_half_out=int(beyond[~w].sum()),
+                **simultaneity(s, w, D))
+
+
+def simultaneity(s, w, D, min_n=4, minority=0.25):
+    """Two levels at the same epoch? A blend / misidentification puts the target at two levels (m_in and
+    m_in - D) on plates of the same season; a real change of the star occupies them one after the other (a box
+    event and its recovery, or the complement window of one). Every good detection is assigned to the nearer of
+    the two levels; a 1-yr bin with >= min_n detections is 'mixed' if the minority level holds >= `minority` of
+    them. bm_mixed_frac = fraction of the window's detections that lie in mixed years, counting all detections of
+    each year the window touches (a step or box event: only its transition year(s); a blend: most years).
+    Reported only, not used by verdict(): patrol-camera misidentifications often dominate the window's plates
+    with few fine-series plates in the same years, so the fraction stays low for them as well."""
+    lvl_in = s.r[w].median()
+    other = (np.abs(s.r - (lvl_in - D)) < np.abs(s.r - lvl_in)).values
+    yb = np.floor(s.year.values)
+    n_mix = n_tot = 0
+    for y in np.unique(yb[w.values]):
+        m = yb == y
+        if m.sum() < min_n:
+            continue
+        n_tot += m.sum()
+        fo = other[m].mean()
+        if min(fo, 1 - fo) >= minority:
+            n_mix += m.sum()
+    return dict(bm_mixed_frac=float(n_mix / n_tot) if n_tot else np.nan)
 
 
 def star_shifts(df, t0, t1, min_n=4):
@@ -228,7 +253,10 @@ def verdict(c):
             return "too few detections per series"
         return "fade carried by non-detections" + ("; detections at baseline" if c.get("bm_half_in", 1) < 0.5 else "")
     if big and ((c.get("bm_half_in", 1) <= 0.85 and c.get("bm_at0_in", 0) >= 0.1)
-                or c.get("bm_n_half_out", 0) >= 10):
+                or c.get("bm_n_half_out", 0) >= 10) and not (n2 >= 3 and n2 >= ns - 1):
+        # strong coherence across independent telescopes overrides it: a real event whose depth varies within
+        # the window (YZ Cep 1925-41: 6/6 series fainter at > 2 sigma, mixed fraction 0.5) also shows two levels
+        # two levels, and at the same epochs (a box event's recovery also puts plates at the other level)
         return "blend/misID: two levels"
     if ns >= 2 and n2 >= 2 and (c.get("p_homog", 0) > 0.01 or n2 == ns):
         nb, nbse, sh = c.get("nb_shift", 0), c.get("nb_se", np.inf), c.get("shift_wmean", 0)
