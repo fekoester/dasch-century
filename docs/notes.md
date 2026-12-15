@@ -754,3 +754,44 @@ excursions, and so absorb them into the null?
   scored by a model that did not see it.
 - Absolute S values from training fields run about 10–20% low at the tail. Field-relative ranks are
   almost unaffected.
+
+### Vetting the three stars surfaced by `lofo3`
+
+Windows are the best `lofo3` span windows. We ran `series_check.py` (`results/lofo3_new_vetting.csv`) and
+`vet_plot.py` (`figures/candidates/lofo3_new_vetting.png`), and added a *magnitude-peer control*. That control
+takes the same window and the same ±pad baseline and computes the series-weighted shift for every star of
+the field. The peers are the stars within 0.6 mag of the target.
+
+| star | refmag / colour | window, D | per-series shifts | peers | verdict |
+|---|---|---|---|---|---|
+| 3:157347176 | 13.5 / 2.05 | 1935–55, +0.17 | ac +0.70 ± 0.45 (n = 53), rh +0.06 ± 0.05, md −0.06 ± 0.09 | the field drifts +0.07 here; 3% of peers are as large; red peers +0.03 to +0.17 | **not supported**: sparse, very red, carried by one noisy series |
+| 3:157854983 | 10.0 / 1.17 | 1935–55, −0.06 | ac −0.11 ± 0.01, ai −0.03 ± 0.01, rh 0.00 ± 0.08; p_homog 7e-4 | median +0.03; none as large | **series artefact** (ac) |
+| 3:157671535 | 11.3 / 0.44 | 1933–41, −0.10 | all 6 series negative: rh −0.31, rl −0.28, ai −0.14, md −0.15, ac −0.11, fa −0.10; p_homog 3e-4 | median 0.00; 0 of 41 as large | **pipeline blend artefact**, see below |
+
+**3:157671535 on the pixels** (`cutout_phot.py --comp 9.5 13.5`; 936 cutouts of rh/rl/i/ir/md, 1920–56):
+
+| | own photometry | DASCH pipeline (same plates) |
+|---|---|---|
+| shift, 1933–41 vs 1925–33 & 1941–49 (weighted over 5 series) | **+0.02 ± 0.02** | **−0.31 ± 0.03** |
+
+The comparison stars are flat on the same plates (rh: sd 0.02).
+
+The mechanism shows in the rh stack (`figures/candidates/c157671535_stack_rh.png`).
+- The 1933–41 plates have broader images: every star in the difference image shows a dark core and a
+  bright halo.
+- The target has a 12.28 mag star at 52″ and 13.8–14.3 mag stars at 27–57″, together about 50% of its flux.
+- On broad-PSF plates these merge into the target's isophote, so the pipeline magnitude brightens.
+  The predicted ceiling is −0.45 mag if all of them merge fully.
+- The coarse series (ac/ai/fa, FWHM 90–130″) are blended at all times, so the apparent change there is only
+  about −0.1. The sharp series (rh/rl, 37″) switch between blended and resolved, which gives −0.3.
+- `bimodal()` misses this, because it is a gradual PSF-dependent blend rather than two levels.
+- Our 14″ aperture, calibrated on comparison stars on each plate, is immune to it.
+
+**Outcome.** Removing the memorisation suppression surfaced three stars. None of them is a real event: one
+is a pipeline blend artefact, one a single-series artefact and one is unsupported.
+
+- This is a useful negative. The extra sensitivity of a held-out model mainly lifts long, low-amplitude
+  windows, and those are where plate systematics live.
+- Vetting must therefore include:
+  - the magnitude-peer control;
+  - for bright stars with neighbours within about 1′, a PSF-dependent blend check (pixel photometry).

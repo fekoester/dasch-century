@@ -6,7 +6,8 @@ fits a per-plate smooth calibration  m_cat = c0 + c1*s + c2*s^2  (s = -2.5 log10
 comparisons, and reports the target residual  dm = m_cal(target) - <m_cal(target)>  per plate.
 Comparison-star residuals are kept as a control.
 
-Usage: python scripts/cutout_phot.py LC.json.gz ATLAS.json OUTDIR RA DEC  [--series rh ac i]
+Usage: python scripts/cutout_phot.py LC.json.gz ATLAS.json OUTDIR RA DEC  [--series rh ac i] [--comp 11.5 15]
+(ATLAS.json is created by a querycat cone if missing.)
 """
 import argparse, gzip, io, json, math, os, sys
 from concurrent.futures import ThreadPoolExecutor
@@ -20,6 +21,20 @@ from daschlab.apiclient import ApiClient
 from daschlab.cutouts import _query_cutout
 
 R_AP, R_IN, R_OUT = 10.0, 22.0, 32.0   # px (1.44"/px)
+
+
+def atlas_cone(ra, dec, path, radius=540):
+    """ATLAS-refcat2 stars around (ra, dec) via DASCH querycat, with offsets x, y in arcsec."""
+    cat = ApiClient().invoke("/dasch/dr7/querycat", {"refcat": "atlas", "ra_deg": ra, "dec_deg": dec,
+                                                    "radius_arcsec": radius})
+    h = cat[0].split(",")
+    out = []
+    for line in cat[1:]:
+        r = dict(zip(h, line.split(",")))
+        out.append(dict(ra=float(r["ra_deg"]), dec=float(r["dec_deg"]), m=float(r["stdmag"]),
+                        x=(float(r["ra_deg"]) - ra) * math.cos(math.radians(dec)) * 3600,
+                        y=(float(r["dec_deg"]) - dec) * 3600))
+    json.dump(out, open(path, "w"))
 
 
 def plates(lc_path, series):
@@ -69,15 +84,18 @@ def main():
     ap.add_argument("ra", type=float); ap.add_argument("dec", type=float)
     ap.add_argument("--series", nargs="+", default=["rh", "ac", "i"])
     ap.add_argument("--years", type=float, nargs=2, default=[1912, 1952])
+    ap.add_argument("--comp", type=float, nargs=2, default=[11.5, 15.0], help="comparison-star mag range")
     a = ap.parse_args()
     os.makedirs(a.outdir, exist_ok=True)
     center = SkyCoord(a.ra, a.dec, unit="deg")
+    if not os.path.exists(a.atlas):
+        atlas_cone(a.ra, a.dec, a.atlas)
     stars = json.load(open(a.atlas))
     # comparisons: 11.5 < m < 15, > 40" from target, no star brighter than m+3 within 40"
     comp = []
     for o in stars:
         r = math.hypot(o["x"], o["y"])
-        if not (11.5 < o["m"] < 15.0) or r < 40 or r > 520:
+        if not (a.comp[0] < o["m"] < a.comp[1]) or r < 40 or r > 520:
             continue
         if all(p is o or math.hypot(o["x"] - p["x"], o["y"] - p["y"]) > 40 or p["m"] > o["m"] + 3 for p in stars):
             comp.append(o)
