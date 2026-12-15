@@ -847,3 +847,63 @@ the dense coverage. Then:
 
 Modern surveys (ASAS-SN 2013+, Gaia 2014–17, ZTF 2018+) directly test the P ≈ 30 yr case and the range
 P ≈ 81–93 yr.
+
+### Candidate 3:157265429: external catalogues (2026-12-15)
+
+Network: gea.esac.esa.int, irsa.ipac.caltech.edu, mast.stsci.edu, vizier.cfa.harvard.edu and the STScI S3
+bucket were added to the environment. CDS (VizieR, SIMBAD) is still unusable: connection resets, then a
+"Page unavailable" page. The CfA VizieR mirror answers but reports "Postgres connect error". **VSX and SIMBAD
+are therefore still unchecked.** Data are in `results/c157265429_external/`; the figure is
+`figures/candidates/c157265429_modern.png`.
+
+**Identity.** Gaia DR3 428296445162849920 = TIC 403341353, 0.5″ from the DASCH position. There are no other
+Gaia sources brighter than G = 19 within 11″.
+
+| quantity | value |
+|---|---|
+| parallax | 6.825 ± 0.010 mas → **d = 146.5 pc** |
+| G, BP−RP | 12.00, 1.14 → M_G ≈ 6.2 |
+| GSP-Phot | Teff 5016 K, log g 4.57, [M/H] −0.12, R 0.75 R☉, A_G 0.18 |
+| FLAME | M 0.84 M☉, L 0.32 L☉ |
+| type | **K4–5 V dwarf** |
+| RUWE, non_single_star, ipd_frac_multi_peak | 0.88, 0, 0: no astrometric or resolved companion |
+| RV | −16.5 km/s |
+| Gaia variability | VARIABLE: σ_G 0.022 mag (errors 0.001), skew +1.15 |
+| 2MASS / AllWISE | K−W1 0.05, W1−W2 −0.04, W2−W3 +0.04 (W3 S/N 29); W4 S/N 2.6 |
+
+- **No infrared excess:** W3 rules out warm dust above about 0.1 mag at 12 µm.
+- **Gaia epochs:** the faint excursions cluster at 2015.74 and 2017.36 (under 1 day each, about 0.06 mag in G).
+  ΔBP/ΔRP = 1.43 with d(BP−RP)/dG = +0.37: redder when fainter. That is spot-like (about 1.3–1.5 for cool
+  spots on a K dwarf), not ISM-like (about 1.7) and not grey.
+- **TESS:** SPOC 2-min data in S57, 58, 77, 78, 84 and 85. Two clues to youth:
+  - a 2-min target, i.e. proposed;
+  - it has CDIPS light curves, so it is a candidate member of a cluster or young association (group not yet
+    identified).
+  - **P_rot = 3.95 ± 0.06 d** in every sector, with spot modulation of 3–6% peak-to-peak. There are no
+    significant flares or dips.
+  - Gyrochronology (Barnes 2007, (B−V)₀ ≈ 0.9): about 50 Myr if the star is on the slow sequence. Either way
+    it is ≲ 150 Myr. **The star is a young, active K dwarf.**
+- **ZTF g, 2018–25, field 806**, against two comparison stars of g ≈ 12.6–12.7 (both flat within
+  ±0.01–0.02):
+  - yearly target minus comparisons: +0.04 (2018), −0.04 (2021), **+0.065 (2025)**;
+  - so there is real multi-year variability of about 0.1 mag in g today, currently fading.
+
+**Interpretation.** The 1930s event was a 0.3–0.4 mag B dimming with a fast onset and a slow, about 10-yr
+recovery. On a ≲ 150 Myr K dwarf with P_rot = 4 d, the most economical explanation is **a large, long-lived
+starspot / activity episode**: a magnetic "grand maximum" of spot coverage.
+- Today's multi-year 0.1 mag (g) excursions and the spot-like colour behaviour are the same phenomenon at
+  smaller amplitude. Spot contrast is larger in B than in g, so the factor-of-3 gap in amplitude is
+  narrower than it looks.
+- Harvard-plate studies of BY Dra stars found decade-scale excursions of a few tenths of a magnitude.
+
+A dust occultation (J1407-like circumsecondary disc) is **not excluded**, but nothing supports it:
+- no IR excess;
+- no companion signature;
+- the Hill-sphere argument needs P ≳ 130 yr.
+
+The 1930s colour would decide between the two, but blue-only plates cannot give it.
+
+**Consequences for the search.** Young active stars are a natural source of decade-long, 0.1–0.4 mag "events"
+in DASCH. They should be **flagged in vetting**: Gaia VARIABLE plus a CMD position at or above the main
+sequence, and a TESS rotation period ≲ 10 d. They should not be counted as anomalies, but kept as a separate
+astrophysical class (century-long activity records).
