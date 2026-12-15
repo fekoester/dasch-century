@@ -689,3 +689,68 @@ Physically, an asymmetric 0.3 mag, decade-long dimming of a G/K-colour star is s
 - dust formation.
 
 Most normal variability classes for such a star would not produce it.
+
+## Memorisation test: leave-one-field-out retrain
+
+**Question.** Each training star is seen many times under different masks. Does the MAE learn a star's *own*
+excursions, and so absorb them into the null?
+
+**Setup.**
+- Model A = v3, trained with f005p60 (field 3) in its training set.
+- Model B = `lofo3`: the identical v3 recipe (`--noleak --tail-frac 0.25 --jitter 0.3,0.3`, 12k steps),
+  but with fields 3, 6 and 7 held out.
+- Both models score every span window (`--ends` searches, span windows only) of f005p60 (X) and of the
+  control fields f330p30 and f110p35 (C), which neither model saw.
+- On C, ΔS is pure retrain noise. On X, memorisation predicts ΔS > 0 that grows with S.
+- Script: `scripts/memo_test.py`. Results in `results/memo_v3_lofo3.txt` and
+  `figures/search/fig_memorisation.png`.
+
+| window S | X: median S_B/S_A − 1 | X: frac B > A | C: median S_B/S_A − 1 | C: frac B > A |
+|---|---|---|---|---|
+| 1–2 | +2.4% | 0.58 | +0.6% | 0.53 |
+| 2–5 | +2.6% | 0.62 | +0.3% | 0.54 |
+| 5–10 | +2.4% | 0.63 | +0.1% | 0.54 |
+| 10–20 | +6.6% | 0.68 | +0.2% | 0.56 |
+| 20–50 | +8.4% | 0.82 | −0.1% | 0.49 |
+| > 50 | +18% | 1.00 (6 windows, mostly the candidate) | – | – |
+
+**Findings.**
+- **Memorisation is real, small, and grows with event strength.** The trained model's score on a star it
+  has seen is lower by about 2–3% for ordinary windows, about 7–9% for S = 10–50 and about 20% for the
+  strongest event. This is the κ/variance picture:
+  - the predicted mean absorbs part of the event (top windows: D_A/D_B = 0.985);
+  - the predictive widens where the star is known to wander (sD_A/sD_B = 1.04);
+  - on the control fields both ratios are 1.00–1.01.
+- **Thresholds move with it.** The field-3 q99 of the star span-S_max is 32.6 under A and 38.1 under B
+  (+17%). On the control fields it changes by +2% and +9% (29.1 → 29.1, 27.5 → 29.9), so part of the +17%
+  is retrain noise. Within a field, memorisation lowers both the real events and the threshold, which
+  largely cancels in field-relative ranks.
+- **Candidate 3:157265429.**
+  - Span S_max goes from 90.8 to 112.4.
+  - It is rank 1 under both models.
+  - Its score relative to the field's 99% threshold rises from 2.78× to 2.95×.
+  - As argued, its significance was slightly understated.
+- **Stars that memorisation was hiding.** In field 3, the following stars rank much higher under B:
+
+  | star | refmag | S: A → B | rank: A → B | event |
+  |---|---|---|---|---|
+  | 3:157347176_113112133339 | 13.5 | 22.8 → 50.6 | 16 → 2 | fades by 0.17 mag over 1935–55 |
+  | 3:157671535_400193071600218 | 11.3 | 19.9 → 37.7 | 25 → 5 | brightens by 0.10 over 1933–41 |
+  | 3:157854983_400203011601708 | – | 17.0 → 36.6 | 9 → 6 | brightens by 0.06 over 1935–55 |
+
+  These are small, decade-long offsets. All overlap 1933–55 in the same field, so a plate-series
+  systematic is likely. They have not been vetted yet (`series_check.py`).
+- **Injections (completeness at each model's own field threshold, injections with ≥ 10 core detections).**
+  - f005p60: A 0.62, B 0.57 (A only 5, B only 0); median S_B/S_A = 1.025.
+  - f330p30: A 0.79, B 0.81; median ratio 1.011.
+  - f110p35: A 0.68, B 0.68; median ratio 1.008.
+  - A memorised *baseline* therefore makes new events in a training field slightly easier to pass that
+    field's (lowered) threshold.
+  - Our headline completeness numbers were measured on the held-out fields, so they are unaffected.
+
+**Consequence for the archive search.**
+- Fields that were never trained on are automatically clean.
+- The 13 training fields should be scored by cross-fitting: K-fold over fields, so that each field is
+  scored by a model that did not see it.
+- Absolute S values from training fields run about 10–20% low at the tail. Field-relative ranks are
+  almost unaffected.
