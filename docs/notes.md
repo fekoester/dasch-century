@@ -946,3 +946,51 @@ scale-specific: with `scale=4` a vetoed window only vetoes windows ≥ ¼ of its
 **New vetting step: Gaia class.** `scripts/gaia_class.py` attaches the brightest Gaia DR3 source within 5″ and
 a `known_class` (be_star / emission_line / gaia_variable:<class> / active_dwarf_candidate). It now runs in
 `scripts/p1_candidates.sh` after series vetting, so known classes are labelled, not reported as anomalies.
+
+## Phase 1 search complete (50 fields, 9451 stars; 16 Dec 2026, 00:45 JST)
+
+**Calibration, all 50 fields** (results/p1/gate_all50.txt). Pooled span tail fractions 0.047 / 0.014 / 0.0038
+(reference 0.043 / 0.012 / 0.003). There is a clear trend with Galactic latitude:
+
+| \|b\| | fields | stars | 0.95 | 0.99 | 0.999 |
+|---|---|---|---|---|---|
+| 0–5° | 13 | 4062 | 0.051 | 0.016 | 0.0047 |
+| 5–15° | 12 | 2428 | 0.050 | 0.015 | 0.0041 |
+| 15–40° | 13 | 2138 | 0.042 | 0.012 | 0.0029 |
+| 40–90° | 12 | 823 | 0.032 | 0.008 | 0.0018 |
+
+Crowding adds non-Gaussian excursions (blends, misidentifications) that the null, trained on mostly
+intermediate-latitude fields, does not fully model; at high latitude the null is conservative. Candidate
+thresholds are per field (q99 of S_max), which absorbs this.
+
+**Candidates.** 250 vetted (top 5 per field, `scripts/p1_candidates.sh`). Verdicts: single series 70,
+series-inconsistent 59, too few detections 52, blend/misID 23, multi-series consistent 21, fades carried by
+non-detections 24, field-wide 1. Above 1.5× the field q99 only two survive the cascade, and both are Gaia
+ESP-ELS Be stars:
+- f111m18 58382895, 1933–37, −0.21 mag (pixel-checked, see above);
+- f044p57 155551426, 1919–23, −0.21 mag, multi-series consistent (4 series, shift −0.13 ± 0.02,
+  differential vs neighbours −0.15 ± 0.03, peers flat).
+Below 1.5× q99 the multi-series-consistent list is at the noise level and partly known Gaia variables (LPV,
+RS CVn, ECL, δ Sct/γ Dor). **No unexplained anomaly in 50 fields.**
+
+**The dominant false positive: low-resolution patrol series.** The largest scores (S up to 279, 14× q99) are
+2–3 mag "brightenings" with the bimodal signature of a misidentification. In every case the bright level
+comes only from the coarse patrol series, while the fine series on the same dates show the normal level:
+
+| field / star | window | bright level only in | normal level in |
+|---|---|---|---|
+| f084p47 146368779 | 1949–57 | fa 54, ai 23, ka 4, ke 2 (+ac 9) | ac 16, rh 10 |
+| f015p78 166944340 | 1949–53 | fa 48, kb 22, ka 18, ke 7, ai 5 | ac 24, rh 11, ir 2 |
+| f053p85 168672858 | 1949.5–50 | ka 36, kb 12 | ac 4, ir 4 |
+| f164p31 128024471 | 1953–61 | ai 21, fa 17 | fa 4 |
+| f359p64 160587553 | 1965–73 | dnr 18, dny 17 | dnb 15 |
+| f094p13 103224333 | 1941–45 | ai 22, bi 10, fa 9 | ir 42, ac 40, ai 19, fa 20 |
+
+These are the Harvard patrol cameras of 1949–61 (fa, ai, ka, kb, ke) and the Damon red/yellow plates (dnr,
+dny); a brighter neighbour inside their large images is matched to the target. The bimodality test already
+rejects them. A model-level fix would be a per-(star, series) offset or excluding these series for stars
+with a neighbour within the series PSF.
+
+**Fixes in this pass.** `series_check.neighbours` crashed for candidates with no good detection near the
+window (f222p69); `gaia_class.py` now uses one joined query per star (the Gaia archive was taking ~50 s per
+query at night).

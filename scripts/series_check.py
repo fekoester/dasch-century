@@ -111,10 +111,13 @@ def neighbours(df, star, t0, t1, k=8):
     near = lambda y: ((y >= t0 - pad) & (y < t0)) | ((y >= t1) & (y < t1 + pad))
     s = g[(g.star == star) & (win(g.year) | near(g.year))].set_index("plate")
     R = g[g.star.isin(nb) & g.plate.isin(s.index)].pivot_table(index="plate", columns="star", values="r")
+    if not len(s):  # no good detection of the candidate in or near the window (e.g. a fade of non-detections)
+        return dict(nb_k=len(nb), nb_sep_arcmin=float(dist[nb].max() * 60), nb_shift=np.nan, nb_se=np.nan,
+                    diff_shift=np.nan, diff_se=np.nan)
     R = R.reindex(s.index)
-    nbm = R.mean(1)
+    nbm = R.mean(axis=1)
     inn = win(s.year).values
-    out = s.index.size and near(s.year).values
+    out = near(s.year).values
 
     def shift(v):
         v = pd.Series(v.values if hasattr(v, "values") else v)
