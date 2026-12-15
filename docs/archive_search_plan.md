@@ -1,7 +1,17 @@
 # Plan: cross-fitted archive search
 
-Status: **plan, not started** (2026-12-15). It builds on the v3/v4 MAE nulls, the memorisation test and the
-upgraded vetting (`series_check.py` with peers and blend risk, plus the `cutout_phot.py --window` pixel check).
+Status (2026-12-16 09:00 JST): **phase 1 done.** It builds on the v3/v4 MAE nulls, the memorisation test
+and the upgraded vetting (`series_check.py` with peers and blend risk, plus the `cutout_phot.py --window`
+pixel check).
+- 50 new fields (9451 stars) were searched with v4_all. Calibration holds; see `docs/notes.md` "Phase 1
+  search complete".
+- Injection completeness was measured on 12 fields with box shapes only; the asym, ramp and periodic shapes
+  are not done. From it, a 95% occurrence limit of f < 5e-4 for ≥ 0.35 mag, ≥ 2 yr dimmings.
+- The 11 training fields were cross-fitted: YZ Cep is recovered blind, and the vetting rule that rejected it
+  is fixed.
+- Survivors: Be stars only (Gaia ESP-ELS). 157265429 is now identified as a Gaia-variable K dwarf (activity).
+- Not done: figures per survivor (beyond f111m18), Notion update, span-window preference in vetting,
+  per-(star, series) offsets for the patrol cameras.
 
 ## 1. Principle: no field is scored by a model that trained on it
 
