@@ -795,3 +795,55 @@ is a pipeline blend artefact, one a single-series artefact and one is unsupporte
 - Vetting must therefore include:
   - the magnitude-peer control;
   - for bright stars with neighbours within about 1′, a PSF-dependent blend check (pixel photometry).
+
+## Vetting upgrades (series_check.py)
+
+The `lofo3` artefacts led to two new tests. Both are in the verdict.
+
+- **`peers()`**: the series-weighted shift of every field star within 0.6 mag of the candidate, over the same
+  window and baseline. It gives `peer_z` (robust z of the candidate against its peers) and `peer_frac`
+  (fraction of peers with a same-sign shift at least as large). The verdict becomes
+  "field-wide systematic" if |peer_z| < 3 or peer_frac > 0.05.
+- **`blend_risk()`**: the catalogued neighbour flux within 60″ and 120″ relative to the candidate, and the
+  weighted slope of the per-series shifts against the series' median image FWHM (read from the raw light
+  curve). A slope of more than 3σ, with the shift shrinking on coarse plates, gives
+  "PSF-dependent blend". A neighbour flux within 60″ of at least 0.1 gives
+  "multi-series consistent; blend risk: pixel check".
+- **`cutout_phot.py --window t0 t1`**: prints own vs DASCH shifts per series and their weighted means. This
+  is the pixel check. Note that its baseline is ±max(T, 8) yr, so for slow events it can overlap the recovery:
+  3:157265429 gives own +0.15 ± 0.02 vs DASCH +0.22 ± 0.02 with that baseline.
+
+Tests (`results/vetting_checks_test.csv`):
+
+| star | peer_z | nb_flux_60 | psf_slope_z | verdict |
+|---|---|---|---|---|
+| 3:157265429 | 8.3 | 0.00 | 1.0 | multi-series consistent |
+| 3:157602401 | 9.1 | 0.00 | −1.0 | multi-series consistent |
+| 3:157671535 | −7.6 | 0.33 | 2.6 | blend risk: pixel check (the pixel check rejects it: own +0.02 ± 0.02 vs DASCH −0.31 ± 0.03) |
+
+The image-size slope alone does not reach 3σ for 3:157671535, because md has a small FWHM but a −0.15 shift
+(n = 5). The neighbour-flux flag catches it.
+
+Re-vetting the all-field top 40 (`results/search_all_vetting.csv`) changes one verdict:
+- 12:157797356 (D = +0.07, 1925–33) has peer_z 1.8 and becomes a field-wide systematic.
+- YZ Cep has peer_z = 42.
+
+Plan for the archive search: `docs/archive_search_plan.md`.
+
+### Candidate 3:157265429: repeat constraint
+
+Using DASCH detections, series-relative, in 3-yr bins:
+- **Coverage:** dense in 1925–52 and 1965–90, sparse before 1925 (the star sits at the plate limit, with a
+  detection fraction under 5%).
+- **Outside the event:** flat within about 0.05.
+- **One hint:** 1947–49 at +0.12 ± 0.03 (n = 54). Pixel photometry does not confirm it (+0.02 / −0.02).
+
+Treat the event core (≥ 0.2 mag, about 1928.5–1936.5) as strictly periodic and require no 2-yr overlap with
+the dense coverage. Then:
+- every period P < 60 yr is excluded, except **P ≈ 30.0–30.25 yr**;
+- that period puts the repeats in the Menzel gap (about 1959–66), around 1989–96 (marginal) and around
+  **2019–27**;
+- otherwise **P ≳ 60 yr**, with the next event in 1988 or later.
+
+Modern surveys (ASAS-SN 2013+, Gaia 2014–17, ZTF 2018+) directly test the P ≈ 30 yr case and the range
+P ≈ 81–93 yr.

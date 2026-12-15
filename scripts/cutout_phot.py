@@ -85,6 +85,8 @@ def main():
     ap.add_argument("--series", nargs="+", default=["rh", "ac", "i"])
     ap.add_argument("--years", type=float, nargs=2, default=[1912, 1952])
     ap.add_argument("--comp", type=float, nargs=2, default=[11.5, 15.0], help="comparison-star mag range")
+    ap.add_argument("--window", type=float, nargs=2, default=None,
+                    help="t0 t1: print own vs DASCH shift in this window (pixel check of a candidate)")
     a = ap.parse_args()
     os.makedirs(a.outdir, exist_ok=True)
     center = SkyCoord(a.ra, a.dec, unit="deg")
@@ -137,6 +139,40 @@ def main():
     out = pd.DataFrame(rows)
     out.to_csv(f"{a.outdir}/phot.csv", index=False)
     print(len(out), "plates measured", file=sys.stderr)
+    if a.window:
+        print(summarize(out, *a.window).round(3).to_string())
+
+
+def summarize(d, t0, t1, max_fit_sd=0.35):
+    """Pixel check: per series, median(in [t0, t1)) - median(within max(T, 8) yr outside) for the own
+    photometry (m_cal), the DASCH magnitude on the same plates, and the comparison stars (median / sd / max).
+    A real change shows up in both; a pipeline artefact (e.g. a PSF-dependent blend) only in DASCH."""
+    d = d[d.fit_sd < max_fit_sd]
+    pad = max(t1 - t0, 8.0)
+    cc = [c for c in d.columns if c.startswith("c") and c[1:2].isdigit()]
+    rows = []
+    for s, x in d.groupby("series"):
+        xi = x[(x.yr >= t0) & (x.yr < t1)]
+        xo = x[((x.yr >= t0 - pad) & (x.yr < t0)) | ((x.yr >= t1) & (x.yr < t1 + pad))]
+        if len(xi) < 3 or len(xo) < 3:
+            continue
+
+        def sh(c):
+            a, b = xi[c].dropna(), xo[c].dropna()
+            return a.median() - b.median(), 1.2533 * np.hypot(a.std() / np.sqrt(len(a)), b.std() / np.sqrt(len(b)))
+        t, te = sh("m_cal")
+        p, pe = sh("dasch_mag")
+        cs = np.array([sh(c)[0] for c in cc])
+        rows.append(dict(series=s, n_in=len(xi), n_out=len(xo), own=t, own_se=te, dasch=p, dasch_se=pe,
+                         comp_med=np.nanmedian(cs), comp_sd=np.nanstd(cs)))
+    r = pd.DataFrame(rows)
+    if len(r):
+        tot = {"series": "ALL"}
+        for k in ["own", "dasch"]:
+            w = 1 / r[k + "_se"] ** 2
+            tot[k], tot[k + "_se"] = (w * r[k]).sum() / w.sum(), w.sum() ** -0.5
+        r = pd.concat([r, pd.DataFrame([tot])], ignore_index=True)
+    return r
 
 
 if __name__ == "__main__":

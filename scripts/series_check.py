@@ -8,11 +8,19 @@ own). A calibration, blending or series-specific artefact shows up in one series
 Fadings carried by non-detections are tested by detfrac(): detection fraction on plates deep enough to see the
 star, inside vs outside the window, per series. Local zero-point errors are tested by neighbours(): the same
 shift for the nearest stars on the same plates, and for the differential light curve. Blends and
-misidentifications (two levels alternating plate by plate) are tested by bimodal().
+misidentifications (two levels alternating plate by plate) are tested by bimodal(). Field-wide systematics are
+tested by peers(): the same shift statistic for every star of similar magnitude in the field. PSF-dependent
+blends (neighbours merging into the target's isophote on plates with broad images) are tested by
+blend_risk(): the flux of catalogued neighbours within 60"/120", and the trend of the per-series shifts
+with the series' image size (a real change is the same on sharp and coarse plates).
 
 Usage: python scripts/series_check.py <candidates.csv> <data_dir> <hm_dir> <out.csv> [--top 30]
+(<data_dir>/<field>/lc_<sid>.json.gz is read for the per-series image size, if present.)
 """
 import argparse
+import gzip
+import json
+import os
 
 import jax.numpy as jnp
 import numpy as np
@@ -137,6 +145,76 @@ def bimodal(df, star, t0, t1, D, tol=0.4):
                 bm_half_in=g(w), bm_half_out=g(~w), bm_n_half_out=int(beyond[~w].sum()))
 
 
+def star_shifts(df, t0, t1, min_n=4):
+    """check()'s statistic for every star at once: inverse-variance weighted mean over series of
+    (mean r in [t0, t1)) - (mean r within max(T, 5) yr outside), good detections only."""
+    pad = max(t1 - t0, 5.0)
+    g = df[df.cens == 0]
+    inn = g[(g.year >= t0) & (g.year < t1)]
+    out = g[((g.year >= t0 - pad) & (g.year < t0)) | ((g.year >= t1) & (g.year < t1 + pad))]
+    a = inn.groupby(["star", "series"]).r.agg(["mean", "var", "count"])
+    b = out.groupby(["star", "series"]).r.agg(["mean", "var", "count"])
+    j = a.join(b, lsuffix="_i", rsuffix="_o", how="inner")
+    j = j[(j.count_i >= min_n) & (j.count_o >= min_n)]
+    j["d"] = j.mean_i - j.mean_o
+    j["w"] = 1 / (j.var_i / j.count_i + j.var_o / j.count_o)
+    j["dw"] = j.d * j.w
+    t = j.groupby("star")[["dw", "w"]].sum()
+    return t.dw / t.w
+
+
+def peers(df, star, t0, t1, shift, dmag=0.6):
+    """Field-wide systematic test: the same series-weighted shift for all stars within dmag of the candidate's
+    reference magnitude, same window. A change of the star is an outlier among its peers; a calibration effect
+    of that magnitude range / epoch is shared. peer_frac = fraction of peers with a same-sign shift at least as
+    large; peer_z = (shift - median) / (1.4826 MAD)."""
+    info = df.groupby("star").refmag.first()
+    m0 = info.get(star, np.nan)
+    sh = star_shifts(df, t0, t1).drop(star, errors="ignore")
+    sh = sh[(info.reindex(sh.index) - m0).abs() < dmag]
+    if len(sh) < 5 or not np.isfinite(shift):
+        return dict(peer_n=len(sh), peer_med=np.nan, peer_sd=np.nan, peer_z=np.nan, peer_frac=np.nan)
+    med = float(sh.median())
+    sd = float(1.4826 * np.median(np.abs(sh - med)))
+    return dict(peer_n=len(sh), peer_med=med, peer_sd=sd, peer_z=(shift - med) / max(sd, 1e-3),
+                peer_frac=float(np.mean(np.sign(shift) * sh >= abs(shift))))
+
+
+def series_psf(data_dir, fname, sid):
+    """Median image FWHM [arcsec] per series for this star, from its raw DASCH light curve."""
+    fn = f"{data_dir}/{fname}/lc_{sid}.json.gz"
+    if not os.path.exists(fn):
+        return {}
+    lc = json.load(gzip.open(fn))
+    h = lc[0].split(",")
+    d = pd.DataFrame([l.split(",") for l in lc[1:]], columns=h)
+    d["fw"] = pd.to_numeric(d.fwhm_deg, errors="coerce") * 3600
+    return d.groupby("series").fw.median().dropna().to_dict()
+
+
+def blend_risk(df, star, R, fwhm, r1=60.0, r2=120.0):
+    """Neighbour flux within r1/r2 arcsec (catalogued field stars, relative to the candidate) and the weighted
+    slope of the per-series shifts against the series' image size (per 100"). A blend that comes and goes with
+    the PSF gives a shift that depends on image size; a real change does not."""
+    pos = df.groupby("star")[["ra", "dec", "refmag"]].first()
+    c = pos.loc[star]
+    sep = np.hypot((pos.ra - c.ra) * np.cos(np.radians(c.dec)), pos.dec - c.dec) * 3600
+    o = pos[(sep > 1.0)]
+    f = 10 ** (-0.4 * (o.refmag - c.refmag))
+    out = dict(nb_flux_60=float(f[sep[o.index] < r1].sum()), nb_flux_120=float(f[sep[o.index] < r2].sum()),
+               psf_slope=np.nan, psf_slope_z=np.nan, fwhm_range=np.nan)
+    if len(R) >= 3 and fwhm:
+        R = R.assign(fw=R.series.map(fwhm)).dropna(subset=["fw"])
+        if len(R) >= 3 and R.fw.max() - R.fw.min() > 20:
+            w = 1 / R.se ** 2
+            x = R.fw / 100.0
+            xm = (w * x).sum() / w.sum()
+            sxx = (w * (x - xm) ** 2).sum()
+            b = (w * (x - xm) * R["shift"]).sum() / sxx
+            out.update(psf_slope=float(b), psf_slope_z=float(b * np.sqrt(sxx)), fwhm_range=float(R.fw.max() - R.fw.min()))
+    return out
+
+
 def verdict(c):
     """Rule-based class of a vetted candidate (see docs/notes.md)."""
     big = abs(c.D) >= 0.7
@@ -153,6 +231,13 @@ def verdict(c):
         nb, nbse, sh = c.get("nb_shift", 0), c.get("nb_se", np.inf), c.get("shift_wmean", 0)
         if np.sign(nb) == np.sign(sh) and abs(nb) > 2 * nbse and abs(nb) > 0.5 * abs(sh):
             return "local zero-point"
+        pz = c.get("peer_z", np.inf)
+        if c.get("peer_frac", 0) > 0.05 or (np.isfinite(pz) and abs(pz) < 3):
+            return "field-wide systematic (peers shift alike)"
+        if abs(c.get("psf_slope_z", 0)) > 3 and np.sign(c.get("psf_slope", 0)) == -np.sign(sh):
+            return "PSF-dependent blend (shift shrinks with image size)"
+        if c.get("nb_flux_60", 0) >= 0.1:
+            return "multi-series consistent; blend risk: pixel check"
         return "multi-series consistent"
     if ns <= 1:
         return "single series"
@@ -180,6 +265,8 @@ def main():
         summ.update(detfrac(cache[c.fname], c.sid, c.t0, c.t1))
         summ.update(neighbours(cache[c.fname], c.sid, c.t0, c.t1))
         summ.update(bimodal(cache[c.fname], c.sid, c.t0, c.t1, c.D))
+        summ.update(peers(cache[c.fname], c.sid, c.t0, c.t1, summ.get("shift_wmean", np.nan)))
+        summ.update(blend_risk(cache[c.fname], c.sid, R, series_psf(o.data_dir, c.fname, c.sid)))
         res.append(dict(star=c.star, fname=c.fname, t0=c.t0, t1=c.t1, D=c.D, S_clean=c.S_clean, **summ))
         if len(R):
             print(f"{c.star} {c.t0:.1f}-{c.t1:.1f} D={c.D:+.2f}:  " + "  ".join(
