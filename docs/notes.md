@@ -674,7 +674,7 @@ Target: RA 5.483713, Dec +59.496878 (Cas, b ≈ −3°).
   - The DASCH pipeline agrees within the errors (+0.2–0.35 in 1929–37). The pooled all-series plot instead
     peaks late (1935–37), but that is an artefact of i and rl, which have only 6 baseline plates each.
 
-**Verdict.** A real, achromatic-agnostic (we only have blue plates), single-star dimming of about 0.3 mag:
+**Verdict.** A real single-star dimming (blue plates only, so no colour information) of about 0.3 mag:
 - fast onset sometime in 1925–29;
 - about 10-yr recovery to the pre-event level by 1940;
 - confirmed on the pixels by an independent reduction;
