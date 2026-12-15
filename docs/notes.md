@@ -626,3 +626,66 @@ There are about 40–60 events per bin, so differences of ±7 points are noise.
 - For an *archive-wide* search I would now use **v4 spans + v2 as a second opinion**:
   - candidates must clear the field threshold of either model;
   - each candidate is then vetted by `series_check.py`.
+
+## Candidate 3:157265429 (f005p60): plate-level check
+
+Target: RA 5.483713, Dec +59.496878 (Cas, b ≈ −3°).
+- APASS B = 13.13, color 0.86.
+- ATLAS-refcat2 (Gaia-based) stdmag 12.63, color 0.64.
+- Proper motion (31.4, −7.2) mas/yr.
+
+**Neighbours (DASCH `querycat`, ATLAS-refcat2, complete to about 20–21 mag;
+`results/cand_157265429_atlas_neighbours.csv`):**
+- Nothing brighter than 20.3 lies within 29″.
+- The nearest stars that could matter are 16.3 mag at 29″ and 17.4 at 36″. They are 3.6–4.8 mag fainter,
+  so even total contamination could shift the target by at most about 0.04 mag.
+- APASS lists an extra 16.4-mag GSC entry at 4.5″ with no colour. ATLAS/Gaia has no counterpart, so it is
+  almost certainly spurious. Even if it were real, it would be about 5% of the flux.
+- The APASS `v_flag` = 1 on the target is uninformative: 51 of the 53 APASS stars within 2′ have it.
+
+**Independent photometry on the plate images** (`scripts/cutout_phot.py`):
+- Data: 828 cutouts (rh, ac, i, rl, md; 1912–1952), each 20′ at 1.44″/px.
+- Method: aperture of r = 10 px with an annulus of 22–32 px. On every plate a quadratic calibration
+  m_cat(s) is fitted to 13 isolated ATLAS comparison stars of 11.5–15 mag.
+- This shares nothing with the DASCH pipeline beyond the scans and the WCS.
+
+| series | n in (1929–37.5) | n out | own Δm | DASCH Δm | comps: median / sd / max |
+|---|---|---|---|---|---|
+| rh | 57 | 208 | +0.24 ± 0.03 | +0.28 ± 0.03 | −0.01 / 0.03 / 0.06 |
+| md | 26 | 13 | +0.32 ± 0.08 | +0.21 ± 0.09 | 0.00 / 0.05 / 0.11 |
+| ac | 22 | 135 | +0.17 ± 0.08 | +0.33 ± 0.05 | 0.01 / 0.07 / 0.20 |
+| i | 90 | 6 | +0.24 ± 0.10 | +0.10 ± 0.06 | 0.03 / 0.08 / 0.23 |
+| rl | 24 | 6 | +0.12 ± 0.12 | +0.50 ± 0.11 | −0.01 / 0.15 / 0.43 |
+| **weighted** | | | **+0.24 ± 0.03** | **+0.27 ± 0.02** | |
+
+- The target is the only star that moves. In rh, every comparison star stays within 0.06 mag.
+- **Stack** (`scripts/cutout_stack.py`; `figures/candidates/c157265429_stack_rh.png`): median rh image for
+  1929–37.5 (57 plates) minus 1939–52 (218 plates), each plate normalised to its comparison stars.
+  - The difference image shows a single hole at the target, Δm = +0.27.
+  - The 16–17 mag neighbours in the 2.9′ stamp leave no residual.
+  - The 19 comparison stars in the field give +0.01 ± 0.06.
+- **Time profile** (`scripts/cutout_lc_plot.py`; `figures/candidates/c157265429_cutout_lc.png`; only the
+  series with at least 10 baseline plates, i.e. rh/ac/md):
+  - Normal in 1924–25.
+  - Already +0.4 by 1929–30.
+  - A slow, roughly linear recovery to 0 by 1940.
+  - The onset falls in the 1926–28 plate gap. The ingress is therefore ≤ 3 yr and the egress about 10 yr:
+    an asymmetric profile.
+  - The DASCH pipeline agrees within the errors (+0.2–0.35 in 1929–37). The pooled all-series plot instead
+    peaks late (1935–37), but that is an artefact of i and rl, which have only 6 baseline plates each.
+
+**Verdict.** A real, achromatic-agnostic (we only have blue plates), single-star dimming of about 0.3 mag:
+- fast onset sometime in 1925–29;
+- about 10-yr recovery to the pre-event level by 1940;
+- confirmed on the pixels by an independent reduction;
+- not a blend, not a local zero-point and not a series artefact.
+
+**Not done.** The Gaia DR3 (RUWE, VarFlag), SIMBAD and VSX checks failed because the CDS hosts reset
+through the egress proxy, even though they are allowlisted. It is still open whether this is a known
+variable or binary.
+
+Physically, an asymmetric 0.3 mag, decade-long dimming of a G/K-colour star is suggestive of:
+- an occultation by a dusty structure (circumstellar or companion disk), or
+- dust formation.
+
+Most normal variability classes for such a star would not produce it.
