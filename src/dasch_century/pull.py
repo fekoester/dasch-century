@@ -1,6 +1,8 @@
 """Download DASCH DR7 light curves (APASS refcat) for all stars brighter than MAGLIM in a cone.
 
-Usage: python -m dasch_century.pull RA_DEG DEC_DEG RADIUS_ARCSEC MAGLIM OUTDIR
+Usage: python -m dasch_century.pull RA_DEG DEC_DEG RADIUS_ARCSEC MAGLIM OUTDIR [MAX_STARS]
+
+MAX_STARS keeps only the stars closest to the centre (an effective smaller cone for dense fields).
 
 Writes OUTDIR/refcat.json and one OUTDIR/lc_<gsc_bin_index>_<ref_number>.json.gz per star.
 Already-downloaded stars are skipped, so the command can be re-run to resume.
@@ -68,7 +70,16 @@ def fetch_lc(client, row, out):
     return -1
 
 
-def main(ra, dec, radius_arcsec, maglim, out):
+def cap_rows(rows, ra, dec, max_stars):
+    """Keep the max_stars rows nearest to (ra, dec); returns (rows, effective radius in arcsec)."""
+    import math
+    cd = math.cos(math.radians(dec))
+    sep = [math.hypot((float(r["ra_deg"]) - ra) * cd, float(r["dec_deg"]) - dec) * 3600 for r in rows]
+    order = sorted(range(len(rows)), key=sep.__getitem__)[:max_stars]
+    return [rows[i] for i in order], max(sep[i] for i in order)
+
+
+def main(ra, dec, radius_arcsec, maglim, out, max_stars=None):
     os.makedirs(out, exist_ok=True)
     client = ApiClient()
     if os.path.exists(f"{out}/refcat.json"):            # resume with the catalogue already fetched
@@ -77,6 +88,9 @@ def main(ra, dec, radius_arcsec, maglim, out):
         header, rows, used = cat["header"], cat["rows"], cat.get("radius_arcsec", radius_arcsec)
     else:
         header, rows, used = query_refcat_robust(client, ra, dec, radius_arcsec, maglim)
+        if max_stars and len(rows) > max_stars:
+            print(f"{len(rows)} stars within {used:.0f} arcsec; keeping the {max_stars} nearest", flush=True)
+            rows, used = cap_rows(rows, ra, dec, max_stars)
         with open(f"{out}/refcat.json", "w") as f:
             json.dump({"header": header, "rows": rows, "radius_arcsec": used}, f)
     print(f"{len(rows)} stars (radius {used:.0f} arcsec)", flush=True)
@@ -92,4 +106,4 @@ def main(ra, dec, radius_arcsec, maglim, out):
 
 if __name__ == "__main__":
     a = sys.argv[1:]
-    main(float(a[0]), float(a[1]), float(a[2]), float(a[3]), a[4])
+    main(float(a[0]), float(a[1]), float(a[2]), float(a[3]), a[4], int(a[5]) if len(a) > 5 else None)
