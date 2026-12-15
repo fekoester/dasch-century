@@ -907,3 +907,42 @@ The 1930s colour would decide between the two, but blue-only plates cannot give 
 in DASCH. They should be **flagged in vetting**: Gaia VARIABLE plus a CMD position at or above the main
 sequence, and a TESS rotation period ≲ 10 d. They should not be counted as anomalies, but kept as a separate
 astrophysical class (century-long activity records).
+
+## Phase 1, first fields (15 Dec 2026, JST evening)
+
+**Calibration gate (first 3 new fields, v4_all).** Span-window tail fractions of 2S at the χ²₁ 0.95/0.99/0.999
+points: pooled 0.049 / 0.015 / 0.004 vs 0.043 / 0.012 / 0.003 for the v4 held-out reference
+(results/p1_gate_first3.txt). f111m18 is the heavy one (0.057 / 0.019 / 0.005); f104m08 and f280m03 match the
+reference. Passed; kept v4_all. Search costs ≈ 3.2 s/star; two claim-locked drivers (one with `--reverse`) share
+the list.
+
+**Veto fix.** In f104m08 the long head/tail windows (1885–1929, 1945–1990) are field-coherent in *both* signs
+(excess long-term variance, not a shift). `apply_veto` removes any window ≥ 50 % covered by a vetoed one, so
+those windows vetoed every short window and the field produced no candidates at all. Coherence is
+scale-specific: with `scale=4` a vetoed window only vetoes windows ≥ ¼ of its length
+(`candidates.py --veto-scale 4`, used for all phase-1 fields; earlier results unchanged).
+
+**First recovered event: a Be-star disc episode (f111m18, star 58382895).**
+- Search: 1933.0–1937.0 span, D = −0.21 mag, S = 70.7, 4.8× the field q99, 174 good points.
+- Series: all 8 series brighter (−0.08 … −0.30); χ²_homog = 20/7; peers flat (peer_z −4.8);
+  neighbours −0.035; no catalogued flux within 60″.
+- Own cutout photometry (973 plates, 14 comparison stars 10.5–13.5 mag; the plane field gives a poor
+  plate fit, median fit_sd 0.42): yearly medians follow DASCH, −0.15…−0.2 in 1933–37, already ≈ −0.12 in
+  1929–30, back to 0 from 1937.5; comparison stars flat. The ±8 yr window summary dilutes this to
+  −0.10 ± 0.02 because its baseline includes the bright 1929–32 years.
+  figures/candidates/p1_c58382895_cutout_lc.png.
+- Gaia DR3 2931536116944782464 (0.23″): G 10.89, BP−RP 0.35, parallax −0.36 ± 0.17, RUWE 10.3.
+  ESP-ELS class **beStar** (p = 0.97), Hα EW −11.0 ± 0.2 Å; ESP-HS Teff 14 600 ± 550 K, type B,
+  A₀ ≈ 1.0.
+- Reading: a several-year brightening of 0.1–0.2 mag is the standard photometric signature of a Be
+  decretion disc building up (seen at low/intermediate inclination the disc adds continuum). Real
+  astrophysical variability of a known class, not a new phenomenon; it validates the pipeline on a field it
+  never trained on.
+- The second star in the list, 58076330 (1933–41, D = −0.09, 20′ away), is also a Gaia ESP-ELS beStar
+  (p = 0.68, Hα EW −14 Å). Not a colour systematic: in the same 1933–37 window the 122 blue stars
+  (colour < 0.3) have median D = −0.001, as in every other colour bin; the two Be stars are the outliers
+  (z = −14, −4.4).
+
+**New vetting step: Gaia class.** `scripts/gaia_class.py` attaches the brightest Gaia DR3 source within 5″ and
+a `known_class` (be_star / emission_line / gaia_variable:<class> / active_dwarf_candidate). It now runs in
+`scripts/p1_candidates.sh` after series vetting, so known classes are labelled, not reported as anomalies.

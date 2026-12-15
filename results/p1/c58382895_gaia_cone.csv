@@ -1,0 +1,2 @@
+source_id,ra,dec,parallax,parallax_error,phot_g_mean_mag,bp_rp,ruwe,phot_variable_flag,non_single_star,sep
+2931536116944782464,110.60812669932517,-17.993240966353174,-0.36271753819871283,0.17096762,10.893917,0.34982204,10.345676,NOT_AVAILABLE,0,0.2303295695153759
