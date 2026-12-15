@@ -994,3 +994,67 @@ with a neighbour within the series PSF.
 **Fixes in this pass.** `series_check.neighbours` crashed for candidates with no good detection near the
 window (f222p69); `gaia_class.py` now uses one joined query per star (the Gaia archive was taking ~50 s per
 query at night).
+
+## Phase 1: injection completeness and an occurrence-rate limit (16 Dec, ~04:30 JST)
+
+**Set-up** (`scripts/p1_inject.py`):
+- One field per (|b|, Dec) cell, the one with the median star count: 12 fields.
+- Box dimmings were injected into up to 120 stars per field (932 in total). Depth is log-uniform in
+  0.1–1.5 mag and duration log-uniform in 0.5–20 yr.
+- Each injected field was re-scored with v4_all exactly as in the search (`--noleak --ends`).
+- A detection means the injected star's S_max over its span is above the clean field's q99, i.e. the
+  candidate threshold.
+
+**Completeness** for injections with ≥ 10 good detections inside the window (580 of 932):
+
+| depth \ duration | 0.5–1 yr | 1–2 | 2–5 | 5–10 | 10–20 |
+|---|---|---|---|---|---|
+| 0.10–0.20 mag | 0.00 | 0.00 | 0.17 | 0.18 | 0.25 |
+| 0.20–0.35 | 0.57 | 0.44 | 0.63 | 0.59 | 0.54 |
+| 0.35–0.6 | 0.67 | 0.85 | 0.86 | 0.87 | 0.78 |
+| 0.6–1.0 | 0.80 | 0.93 | 0.95 | 0.93 | 0.92 |
+| 1.0–1.5 | 0.75 | 1.00 | 1.00 | 1.00 | 1.00 |
+
+- Overall completeness is 0.66.
+- Per field it ranges from 0.56 (f129m36, |b| < 5°) to 0.92 (f111p66). It tracks q99: crowded plane fields
+  have q99 ≈ 25–36, high-latitude fields ≈ 9–11.
+- Only 62% of injections land on ≥ 10 good plates. The rest fall in gaps, mostly the 1953–68 "Menzel gap".
+
+**Limit.** The search found zero unexplained events among N = 9451 stars (the 50 phase-1 fields,
+1885–1990). With c the completeness over all injections, gaps included, the 95% Poisson bound on the
+fraction of stars with at least one such event in the century is f < 3 / (N c):
+
+| depth | duration 0.5–2 yr | duration 2–20 yr |
+|---|---|---|
+| 0.1–0.2 mag | c = 0.01, none | c = 0.16, f < 2.0e-3 |
+| 0.2–0.35 | c = 0.17, f < 1.8e-3 | c = 0.46, f < 6.8e-4 |
+| 0.35–0.6 | c = 0.31, f < 1.0e-3 | c = 0.64, f < 5.0e-4 |
+| 0.6–1.0 | c = 0.46, f < 6.9e-4 | c = 0.79, f < 4.0e-4 |
+| 1.0–1.5 | c = 0.46, f < 6.9e-4 | c = 0.85, f < 3.7e-4 |
+
+In words: fewer than about 1 in 2000 stars (G ≈ 10–15, all latitudes) show an unexplained multi-year
+dimming of ≥ 0.35 mag over the century. The bound is ≈ 1 in 1500 for ≥ 0.2 mag, and roughly 1 in 500 for
+0.1–0.2 mag.
+
+Caveats:
+- The completeness is measured before the vetting cascade. Injected events are achromatic and
+  series-coherent, so they would pass the series tests. A real event on a star with a blend flag could
+  still be rejected.
+- The injections are boxes. Smooth or slowly ramping events are detected somewhat less often (see the
+  shape study).
+- The cells are weighted equally, while the real star counts are dominated by |b| < 15°.
+
+**Final candidate pass.** The full table (250 rows, `results/p1/p1_all_vet.csv`) has the same verdicts as
+before. Two more stars carry labels:
+- A third Gaia Be star, f010p68 162772127: 1973–90, −0.08 mag, 0.84× q99, verdict "field-wide".
+- f158p61 158256148: 1965–81, −0.39 mag, 1.04× q99, peer_z −18, "multi-series consistent; blend risk", no
+  Gaia class. It is not astrophysical:
+  - The star sits at 12.2 in i, rh, rl and md, and the fine ir plate of 1972 also reads 12.34.
+  - Only the Damon dnb and dny plates read 11.3 during 1968–80. dnr at the same epoch reads 12.2.
+  - dnb is back at 12.2 after 1982.
+  - The coarse patrol series (ac, ai, fa) read ≈ 11.7 at all epochs, the same blend in a large PSF.
+
+  This is the Damon form of the patrol misidentification above. Here dnb and dny are bright and dnr is
+  normal, the opposite pairing to f359p64, and the bright level switches off with the 1981 plate
+  solutions. "Multi-series consistent" counts dnb and dny as independent series, but they are one Damon
+  camera network. The series check should group dnb/dnr/dny, as it should the patrol cameras.

@@ -1,0 +1,20 @@
+Zero unexplained events in N=9451 stars, 1885-1990. 95% Poisson limit: f < 3/(N*c)
+c = completeness over ALL injections (includes stars without plates in the window)
+
+depth (0.1, 0.2]   dur (0.5, 2.0]  n= 81  c=0.01  f95 < 2.6e-02
+depth (0.1, 0.2]   dur (2.0, 20.0]  n=136  c=0.16  f95 < 2.0e-03
+depth (0.2, 0.35]  dur (0.5, 2.0]  n= 69  c=0.17  f95 < 1.8e-03
+depth (0.2, 0.35]  dur (2.0, 20.0]  n=123  c=0.46  f95 < 6.8e-04
+depth (0.35, 0.6]  dur (0.5, 2.0]  n= 67  c=0.31  f95 < 1.0e-03
+depth (0.35, 0.6]  dur (2.0, 20.0]  n=127  c=0.64  f95 < 5.0e-04
+depth (0.6, 1.0]   dur (0.5, 2.0]  n= 63  c=0.46  f95 < 6.9e-04
+depth (0.6, 1.0]   dur (2.0, 20.0]  n=107  c=0.79  f95 < 4.0e-04
+depth (1.0, 1.5]   dur (0.5, 2.0]  n= 59  c=0.46  f95 < 6.9e-04
+depth (1.0, 1.5]   dur (2.0, 20.0]  n=100  c=0.85  f95 < 3.7e-04
+
+depth (0.1, 0.2]   all dur  n=217  c=0.11  f95 < 3.0e-03
+depth (0.2, 0.35]  all dur  n=192  c=0.36  f95 < 8.8e-04
+depth (0.35, 0.6]  all dur  n=194  c=0.53  f95 < 6.0e-04
+depth (0.6, 1.0]   all dur  n=170  c=0.66  f95 < 4.8e-04
+depth (1.0, 1.5]   all dur  n=159  c=0.70  f95 < 4.5e-04
+coverage: frac with n_good_in>=10: 0.62
