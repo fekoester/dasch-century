@@ -1018,7 +1018,8 @@ query at night).
 - Overall completeness is 0.66.
 - Per field it ranges from 0.56 (f129m36, |b| < 5°) to 0.92 (f111p66). It tracks q99: crowded plane fields
   have q99 ≈ 25–36, high-latitude fields ≈ 9–11.
-- Only 62% of injections land on ≥ 10 good plates. The rest fall in gaps, mostly the 1953–68 "Menzel gap".
+- Only 62% of injections land on ≥ 10 good plates. The rest are short windows (median duration 1.5 yr vs 3.4 yr overall) or fall in sparse epochs; 35% of them
+  lie in the 1953–68 "Menzel gap".
 
 **Limit.** The search found zero unexplained events among N = 9451 stars (the 50 phase-1 fields,
 1885–1990). With c the completeness over all injections, gaps included, the 95% Poisson bound on the
@@ -1032,7 +1033,7 @@ fraction of stars with at least one such event in the century is f < 3 / (N c):
 | 0.6–1.0 | c = 0.46, f < 6.9e-4 | c = 0.79, f < 4.0e-4 |
 | 1.0–1.5 | c = 0.46, f < 6.9e-4 | c = 0.85, f < 3.7e-4 |
 
-In words: fewer than about 1 in 2000 stars (G ≈ 10–15, all latitudes) show an unexplained multi-year
+In words: fewer than about 1 in 2000 stars (DASCH B ≈ 10–14, all latitudes) show an unexplained multi-year
 dimming of ≥ 0.35 mag over the century. The bound is ≈ 1 in 1500 for ≥ 0.2 mag, and roughly 1 in 500 for
 0.1–0.2 mag.
 
