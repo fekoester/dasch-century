@@ -7,7 +7,7 @@ Keeps the K per cell with the most deep exposures, among centres with >= MIN_EXP
 (every position tested had 5.6k-35k), then fills up to --total with the next deepest overall.
 
 Usage: python scripts/archive_fields.py <existing_centres.csv> <out.csv> [--per-cell 4] [--cand 6] [--seed 1] [--total 50]
-       [--reuse]   (re-rank <out>_all.csv without new queries)
+       [--reuse] [--prefix p2]   (re-rank <out>_all.csv without new queries)
 """
 import argparse
 import sys
@@ -44,35 +44,41 @@ def main():
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--total", type=int, default=50)
     ap.add_argument("--reuse", action="store_true")
+    ap.add_argument("--prefix", default="p1", help="field-name prefix (p1, p2, ...)")
     o = ap.parse_args()
     if o.reuse:
         return select(pd.read_csv(o.out.replace(".csv", "_all.csv")), o)
     ex = pd.read_csv(o.existing)
-    taken = SkyCoord(ex.ra.values * u.deg, ex.dec.values * u.deg)
     rng = np.random.default_rng(o.seed)
+    unit = lambda ra, dec: np.c_[np.cos(np.radians(dec)) * np.cos(np.radians(ra)),
+                                 np.cos(np.radians(dec)) * np.sin(np.radians(ra)), np.sin(np.radians(dec))]
+    taken = unit(ex.ra.values, ex.dec.values)
+    cmin = np.cos(np.radians(MIN_SEP))
     cands = []
-    for b0, b1 in B_BINS:
-        for d0, d1 in D_BINS:
-            got, tries = [], 0
-            while len(got) < o.cand and tries < 200000:
-                tries += 1
-                ra = rng.uniform(0, 360)
-                dec = np.degrees(np.arcsin(rng.uniform(np.sin(np.radians(d0)), np.sin(np.radians(d1)))))
-                c = SkyCoord(ra * u.deg, dec * u.deg)
-                if not (b0 <= abs(c.galactic.b.deg) < b1):
+    for d0, d1 in D_BINS:
+        # vectorised: uniform-in-area draws in the Dec band, then a greedy minimum-separation pass per |b| cell
+        ra = rng.uniform(0, 360, 200000)
+        dec = np.degrees(np.arcsin(rng.uniform(np.sin(np.radians(d0)), np.sin(np.radians(d1)), ra.size)))
+        gal = SkyCoord(ra * u.deg, dec * u.deg).galactic
+        b, l = gal.b.deg, gal.l.deg
+        for b0, b1 in B_BINS:
+            got = 0
+            for i in np.flatnonzero((np.abs(b) >= b0) & (np.abs(b) < b1)):
+                if got >= o.cand:
+                    break
+                v = unit(ra[i], dec[i])
+                if (taken @ v[0]).max() > cmin:
                     continue
-                if taken.separation(c).deg.min() < MIN_SEP:
-                    continue
-                taken = SkyCoord(np.r_[taken.ra.deg, ra] * u.deg, np.r_[taken.dec.deg, dec] * u.deg)
-                got.append(dict(ra=round(ra, 3), dec=round(dec, 3), b=round(c.galactic.b.deg, 2),
-                                l=round(c.galactic.l.deg, 2), cell=f"b{b0}-{b1}_d{d0}-{d1}"))
-            cands += got
+                taken = np.r_[taken, v]
+                got += 1
+                cands.append(dict(ra=round(ra[i], 3), dec=round(dec[i], 3), b=round(b[i], 2), l=round(l[i], 2),
+                                  cell=f"b{b0}-{b1}_d{d0}-{d1}"))
     C = pd.DataFrame(cands)
     client = ApiClient()
     with ThreadPoolExecutor(4) as exe:
         res = list(exe.map(lambda r: useful_exposures(client, r.ra, r.dec), [r for _, r in C.iterrows()]))
     C["n_useful"], C["n_exp"] = zip(*res)
-    C["name"] = [f"p1_f{int(round(r.ra)):03d}{'p' if r.dec >= 0 else 'm'}{int(round(abs(r.dec))):02d}"
+    C["name"] = [f"{o.prefix}_f{int(round(r.ra)):03d}{'p' if r.dec >= 0 else 'm'}{int(round(abs(r.dec))):02d}"
                  for _, r in C.iterrows()]
     C.to_csv(o.out.replace(".csv", "_all.csv"), index=False)
     select(C, o)
