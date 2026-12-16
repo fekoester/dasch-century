@@ -14,7 +14,9 @@ for mk in out/p1/*.search.done; do
 done
 for v in out/cand/*_vet.csv; do  # Gaia DR3 class of each vetted candidate (Be stars, Gaia variables, active dwarfs)
   [ "$v" = out/cand/p1_all_vet.csv ] && continue
-  g=${v%_vet.csv}_gaia.csv; [ -f "$g" ] || python $D/gaia_class.py "$v" data "$g" > /dev/null 2>&1 || echo "$v gaia failed"
+  g=${v%_vet.csv}_gaia.csv; [ -f "$g" ] && continue
+  # gaia_class.py writes nothing when the archive fails; stop this pass at the first failure (retried next pass)
+  python $D/gaia_class.py "$v" data "$g" > /dev/null 2>&1 || { echo "$v gaia failed (archive down?)"; break; }
 done
 python - <<'PY'
 import glob, os, pandas as pd
@@ -26,7 +28,7 @@ for f in sorted(glob.glob("out/cand/*_vet.csv")):
     v = v.merge(c[["star", "refmag", "excess", "flag", "n_good"]], on="star", how="left")
     g = f.replace("_vet.csv", "_gaia.csv")
     if os.path.exists(g):
-        v = v.merge(pd.read_csv(g)[["star", "ra", "dec", "ruwe", "known_class"]], on="star", how="left")
+        v = v.merge(pd.read_csv(g).reindex(columns=["star", "ra", "dec", "ruwe", "known_class"]), on="star", how="left")
     rows.append(v)
 A = pd.concat(rows, ignore_index=True).sort_values("excess", ascending=False)
 A.to_csv("out/cand/p1_all_vet.csv", index=False)

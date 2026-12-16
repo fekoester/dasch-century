@@ -12,6 +12,7 @@ active_dwarf_candidate (Gaia VARIABLE, GSP-Phot Teff < 5300 K, logg > 4.2: spott
 Usage: python scripts/gaia_class.py <vet.csv> <data_dir> <out.csv>
 """
 import argparse
+import sys
 import gzip
 import json
 import time
@@ -57,7 +58,9 @@ def classify(ra, dec):
       WHERE 1=CONTAINS(POINT(g.ra,g.dec),CIRCLE({ra},{dec},{5 / 3600})) AND g.phot_g_mean_mag<16
       ORDER BY g.phot_g_mean_mag"""
     g = tap(q)
-    if g is None or not len(g):
+    if g is None:  # the archive failed (e.g. 503), as opposed to "no Gaia source within 5 arcsec"
+        raise RuntimeError("Gaia TAP query failed")
+    if not len(g):
         return {}
     return g.iloc[0].to_dict()
 
@@ -86,7 +89,10 @@ def main():
     for _, r in V.iterrows():
         sid = r.star.split(":", 1)[1]
         ra, dec = position(o.data_dir, r.fname, sid)
-        c = classify(ra, dec)
+        try:
+            c = classify(ra, dec)
+        except RuntimeError as e:  # write nothing, so the field is retried later rather than marked done
+            sys.exit(f"{r.star}: {e}; no output written")
         c.update(star=r.star, ra=ra, dec=dec)
         c["known_class"] = known_class(c)
         rows.append(c)

@@ -11,8 +11,8 @@ clean() {
   for v in out/cand/${PRE}_*_vet.csv; do
     [ -f "$v" ] || continue
     n=$(basename "$v" _vet.csv)
-    # finished = Gaia classes written, or nothing to classify (header-only vet table)
-    [ -f out/cand/${n}_gaia.csv ] || [ $(wc -l < "$v") -le 1 ] || continue
+    # vetted is enough: the Gaia step reads only the candidates' own files, which are kept, so it can catch up
+    # later (it is retried every pass while the archive is down)
     [ -f out/p1/$n.clean.done ] && continue
     python - "$n" <<'PY'
 import glob, os, sys
@@ -35,14 +35,16 @@ while true; do
   bash $D/p1_candidates.sh "$P" > out/cand/${PRE}_post_last.txt 2>&1
   clean
   echo "$(TZ=Asia/Tokyo date +%H:%M) searched $(ls out/p1/${PRE}_*.search.done 2>/dev/null | wc -l)" \
-       "vetted $(ls out/cand/${PRE}_*_gaia.csv 2>/dev/null | wc -l) cleaned $(ls out/p1/${PRE}_*.clean.done 2>/dev/null | wc -l)" \
+       "vetted $(ls out/cand/${PRE}_*_vet.csv 2>/dev/null | wc -l) gaia $(ls out/cand/${PRE}_*_gaia.csv 2>/dev/null | wc -l) cleaned $(ls out/p1/${PRE}_*.clean.done 2>/dev/null | wc -l)" \
        "disk $(df -h . | awk 'NR==2{print $4}') free"
-  # stop once the drivers are gone and three passes in a row cleaned nothing new (failed fields are retried
-  # until then and listed by the last pass)
+  # stop once the drivers are gone, three passes in a row cleaned nothing new and every vetted field has its
+  # Gaia classes (failed fields are retried until then and listed by the last pass); give up on Gaia after ~2 h
   nc=$(ls out/p1/${PRE}_*.clean.done 2>/dev/null | wc -l)
+  ng=$(( $(ls out/cand/${PRE}_*_vet.csv 2>/dev/null | wc -l) - $(ls out/cand/${PRE}_*_gaia.csv 2>/dev/null | wc -l) ))
   if ! pgrep -f "archive_run.py" > /dev/null; then
     [ "$nc" = "$last" ] && idle=$((idle + 1)) || idle=0
-    [ "${idle:-0}" -ge 3 ] && { echo "done"; break; }
+    [ "${idle:-0}" -ge 3 ] && [ "$ng" -le 0 ] && { echo "done"; break; }
+    [ "${idle:-0}" -ge 40 ] && { echo "done ($ng fields without Gaia classes)"; break; }
   fi
   last=$nc
   sleep 180
