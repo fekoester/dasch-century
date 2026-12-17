@@ -15,7 +15,11 @@ pixel check).
   fields (per-field q99 absorbs it). No unexplained candidate deeper than 0.35 mag; 16 shallow (0.07-0.23 mag)
   multi-series survivors. The Damon patrol cameras are now one instrument family in the vetting. Injection
   completeness on 24 phase-2 fields done (19:40 JST); star-weighted limits in `results/limits.txt`, e.g.
-  f < 1.0e-4 (2-20 yr, 0.6-1 mag) and f < 1.2e-4 (2-20 yr, 0.35-0.6 mag). See `docs/notes.md` "Phase 2a".
+  f < 1.0e-4 (2-20 yr, 0.6-1 mag) and f < 1.2e-4 (2-20 yr, 0.35-0.6 mag) from detection
+  completeness. Including vetting losses (`scripts/inject_vet.py`): f < 2.4e-4 and 2.1e-4. Vetting keeps only
+  19-55% of the detected injections. See `docs/notes.md` "Vetting completeness".
+- **Release prep (17 Dec):** README, LICENSE (MIT), CITATION.cff (author TODO), frozen null in `models/`,
+  AASTeX draft in `paper/` (`scripts/paper_figures.py` makes the figures; `rate_limit.py` writes the tables).
 - Not done: figures per survivor (beyond f111m18), Notion update, span-window preference in vetting,
   per-(star, series) offsets for the patrol cameras.
 

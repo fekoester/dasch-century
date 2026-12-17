@@ -1234,3 +1234,47 @@ are at low |b|, where completeness is lower. The limits are still 4× tighter th
 The binomial standard error on c̄ is 0.02–0.04, i.e. 4–8% on f95. Completeness counts only the detection
 stage; the vetting cascade's own losses are not yet injected.
 Script: `scripts/rate_limit.py`; output: `results/limits.{txt,csv}`.
+
+## Vetting completeness (17 Dec, 21:00 JST)
+
+`scripts/inject_vet.py` re-creates the injections of all 36 injection fields exactly, using the same seed and
+star list; it checks them against the saved truth. It re-fits the star parameters as the search did and runs the
+full `series_check` cascade plus `verdict()` on each detected injection's best span window.
+- **Coverage:** 1149 detected injections. The vetted window overlaps the true event for 94.5% of them.
+- **Top-5 cut:** only the top 5 stars per field are vetted, and 6 of the 557 stars above q99 fall outside it.
+  Applied to the injections, the cut costs 0.3% of detections.
+
+Fraction of detected injections per verdict:
+
+| depth [mag] | n | multi-series consistent | single series | two levels | non-det. fade | series-inconsistent | other |
+|---|---|---|---|---|---|---|---|
+| 0.1–0.2 | 79 | 0.51 | 0.10 | 0.01 | 0.03 | 0.15 | 0.20 |
+| 0.2–0.35 | 186 | 0.52 | 0.23 | 0.01 | 0.01 | 0.16 | 0.07 |
+| 0.35–0.6 | 271 | 0.55 | 0.30 | 0.00 | 0.00 | 0.09 | 0.06 |
+| 0.6–1.0 | 309 | 0.36 | 0.22 | 0.16 | 0.14 | 0.07 | 0.05 |
+| 1.0–1.5 | 304 | 0.19 | 0.14 | 0.30 | 0.29 | 0.04 | 0.04 |
+
+**Vetting, not detection, sets the completeness.**
+- **Deep fades** lose the star below the plate limits, which gives "fade carried by non-detections".
+- **Misaligned windows** trip the two-level test: undimmed plates fall inside the window, or dimmed plates fall
+  outside it. The coherence override rescues only events seen by most series.
+- **Single-series coverage** costs 10–30% at all depths.
+
+**Final limits** (`results/limits.{txt,csv}`; `rate_limit.py` now uses detection = above q99 and top 5, and
+survival = "multi-series consistent" on a window overlapping the injection). The table gives f95 with vetting
+losses; the detection-only value is in brackets.
+
+| depth [mag] | 0.5–2 yr | 2–20 yr |
+|---|---|---|
+| 0.2–0.35 | 1.4e-3 (6.9e-4) | 5.5e-4 (2.7e-4) |
+| 0.35–0.6 | 6.2e-4 (2.4e-4) | **2.1e-4** (1.2e-4) |
+| 0.6–1.0 | 8.8e-4 (1.7e-4) | **2.4e-4** (1.0e-4) |
+| 1.0–1.5 | 1.1e-3 (1.7e-4) | 4.3e-4 (8.5e-5) |
+
+The detection-only numbers are not valid limits, because rejected candidates are not all shown to be artefacts.
+The main routes to tighter limits:
+1. Vet a window refitted to the event's edges, not the best grid window.
+2. Use pixel photometry for fades carried by non-detections.
+3. Relax the single-series rule when one family covers the whole window with high S/N.
+
+The earlier "provisional" numbers (8.5e-5 etc.) did not include vetting losses and are superseded.

@@ -10,9 +10,11 @@ We searched 254 randomly placed fields (0.75° cones, APASS B < 14, all Galactic
 dimmings and brightenings, then vetted every candidate above its field's 99% threshold: plate-series and
 instrument-family consistency, blend and misidentification tests, local zero-points, field peers, and Gaia DR3
 classes. **No unexplained event deeper than 0.35 mag survives.** The 17 survivors without a known variability
-class are all shallow (0.07–0.23 mag). From injection–recovery on 36 of the fields we derive 95% upper limits on the
-fraction of stars with such an event in the century. For example, f < 1×10⁻⁴ for 0.6–1 mag, 2–20 yr
-dimmings (before vetting losses; see [`results/limits.txt`](results/limits.txt)). The positive control, YZ Cep
+class are all shallow (0.07–0.23 mag). Injection–recovery through the whole pipeline, vetting included, on 36 of the fields gives 95% upper limits on the
+fraction of stars with such an event in the century. For 2–20 yr dimmings they are **f < 2.1×10⁻⁴ (0.35–0.6 mag)
+and f < 2.4×10⁻⁴ (0.6–1 mag)**; all bins are in [`results/limits.txt`](results/limits.txt). Detection is not the bottleneck: the
+vetting keeps only 19–55% of the injected events that the search detects, and lossless vetting would tighten
+the limits by factors of 2–6. The positive control, YZ Cep
 (1.1 mag, 1924–41), is recovered blind as rank 1 of its field.
 
 Paper draft: [`paper/`](paper/). Running log of every decision and dead end: [`docs/notes.md`](docs/notes.md).

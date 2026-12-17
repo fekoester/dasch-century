@@ -2,6 +2,7 @@
 
 \usepackage{amsmath}
 \usepackage{booktabs}
+\usepackage{xurl}
 
 \input{numbers.tex}
 
@@ -31,9 +32,10 @@ misidentifications, local and field-wide systematics, and Gaia DR3 variability c
 false positives are patrol-camera misidentifications and an artefact of the Damon patrol cameras in 1968--1990.
 Apart from known variables, no event deeper than 0.35\,mag survives; the 17 unexplained survivors are all
 shallower than 0.25\,mag. Injection--recovery through the full pipeline, including vetting, gives 95\% upper
-limits on the fraction of stars with such an event in the century of $f<\flimLongDeep$ for 0.6--1.0\,mag,
-2--20\,yr dimmings and $f<\flimLongMid$ for 0.35--0.6\,mag. Code, the frozen null model and all candidate tables
-are public.
+limits on the fraction of stars with such an event in the century: $f<\flimLongMid$ for 0.35--0.6\,mag and
+$f<\flimLongDeep$ for 0.6--1.0\,mag dimmings lasting 2--20\,yr. Detection is not the bottleneck. The vetting
+cascade keeps only 19--55\% of the injected events that the search detects, and lossless vetting would tighten
+the limits by factors of 2--6. Code, the frozen null model and all candidate tables are public.
 \end{abstract}
 
 \keywords{Photographic plates (1236) --- Stellar variability --- Astronomy data analysis (1858) --- Neural networks (1933) --- Time domain astronomy (2109)}
@@ -117,9 +119,9 @@ and colour $\chi_i$. The variance is $\sigma^2_{ip}=e^2_{ip}+s_i^2+v_p^2$. The p
 around series means, with fixed hyper-scales to avoid the funnel of hierarchical MAP estimation. Each row
 contributes the log-probability of a categorical outcome:
 \begin{align}
-\text{good:}&\quad \log q^{\rm real}_{ip}+\log t_5\!\left(m\,|\,\mu_{ip},\sigma_{ip}\right)
- +\log\!\left[1-\Phi\!\left(\tfrac{m-\ell_p-\Delta}{w}\right)\right],\\
-\text{non-det.:}&\quad \log\!\left[\pi_{ip}+(1-\pi_{ip})\,\Phi\!\left(\tfrac{\mu_{ip}-\ell_p-\Delta}{\sigma_c}\right)\right],
+\text{good:}\;&\log q^{\rm real}_{ip}+\log t_5\!\left(m\,|\,\mu_{ip},\sigma_{ip}\right)\nonumber\\
+&\quad+\log\!\left[1-\Phi\!\left(\tfrac{m-\ell_p-\Delta}{w}\right)\right],\\
+\text{non-det.:}\;&\log\!\left[\pi_{ip}+(1-\pi_{ip})\,\Phi\!\left(\tfrac{\mu_{ip}-\ell_p-\Delta}{\sigma_c}\right)\right],
 \end{align}
 with near-limit rows interval-censored and a small false-match fraction $\varepsilon\approx0.3\%$
 ($q^{\rm real}=(1-\varepsilon)(1-\pi)$). The dropout probability $\pi_{ip}=\sigma(\alpha_p+\beta_i)$ absorbs
@@ -134,15 +136,16 @@ A box search against Eq.~(\ref{eq:mu}) alone has two weaknesses: genuinely varia
 the null distribution, and the star parameters, fitted on all rows, absorb part of any event. We therefore model
 the star's deviation from the plate model as a process $x_i(t)$ in half-year bins $b$ (210 bins), and
 learn its conditional distribution with a masked autoencoder \citep{He2022}:
-\begin{equation}
-x_b\sim\mathcal N(o_b,u_b^2),\qquad m_{ip}\,|\,x_b\sim\text{row model}\!\left(\mu^0_{ip}+x_b,\;\sigma^2_{ip}+w_b^2\right),
-\end{equation}
+\begin{align}
+x_b&\sim\mathcal N(o_b,u_b^2),\nonumber\\
+m_{ip}\,|\,x_b&\sim\text{row model}\!\left(\mu^0_{ip}+x_b,\;\sigma^2_{ip}+w_b^2\right),
+\end{align}
 where $(o_b,u_b,w_b)$ are predicted from the visible bins. The rows of a masked bin share $x_b$, so their
 predictive is integrated exactly with 12-node Gauss--Hermite quadrature,
-\begin{equation}
-\log p(\text{rows}_b\,|\,\text{ctx})=\log\sum_k\frac{\omega_k}{\sqrt\pi}\prod_{r\in b}
-p\!\left(y_r\,|\,\mu^0_r+o_b+\sqrt2\,u_b\zeta_k\right),
-\end{equation}
+\begin{multline}
+\log p(\text{rows}_b\,|\,\text{ctx})=\\
+\log\sum_k\frac{\omega_k}{\sqrt\pi}\prod_{r\in b}p\!\left(y_r\,|\,\mu^0_r+o_b+\sqrt2\,u_b\zeta_k\right),
+\end{multline}
 and the training loss is the negative of this predictive per masked row. The null model is the point
 $o=u=w=0$, so the gain over it is measured in nats per plate.
 
@@ -178,10 +181,10 @@ fields scores every search field.
 For a window $W$ of $L$ half-year bins ($L\in\{1,2,4,8,16,32,40\}$, stride $L/2$, plus head and tail windows
 covering up to 60\% of a star's rows), the model predicts $W$ from the rest of the light curve and one free
 shift $D$ is fitted on top:
-\begin{equation}
-S_W=\max_D\ell_W(D)-\ell_W(0),\qquad
-\ell_W(D)=\sum_{b\in W}\log p(\text{rows}_b\,|\,o_b+D,\ldots),
-\end{equation}
+\begin{align}
+S_W&=\max_D\ell_W(D)-\ell_W(0),\nonumber\\
+\ell_W(D)&=\sum_{b\in W}\log p(\text{rows}_b\,|\,o_b+D,\ldots),
+\end{align}
 capped by the shared-offset form $S_W\leq\hat D^2/2(\sigma_D^2+g_W^2)$. Positive $D$ means fainter. By Wilks'
 theorem \citep{Wilks1938}, $2S_W\sim\chi^2_1$ for a calibrated null. Windows that are field-coherent (a binomial
 excess of same-sign hits among the field's stars at $p<10^{-4}$) are vetoed as plate systematics.
@@ -299,7 +302,7 @@ $P_{\rm rot}=3.95$\,d from TESS). This suggests that spot cycles are a natural e
 
 We injected box dimmings into the real light curves of 36 search fields (12 phase-1 fields, one per cell, and
 24 phase-2a fields, two per cell; 2881 injections). Depths are log-uniform in 0.1--1.5\,mag, durations
-log-uniform in 0.5--20\,yr, and start times uniform in 1895--1975. Detection of the dimmed star follows the
+log-uniform in 0.5--20\,yr, and each event is placed uniformly so that it lies within 1895--1975. Detection of the dimmed star follows the
 fitted selection function, so dimmed rows turn into non-detections where the plates no longer reach the star.
 The star parameters are re-fitted on the injected table, so the event leaks into $a_i,b_i,\delta_{i,s}$ exactly
 as a real one would. Each injected field is re-scored with the frozen model. An injection is \emph{detected} if
@@ -310,9 +313,22 @@ consistent''.
 Completeness $c$ is taken over all injections, including those with no plates in the window, so it folds in the
 archive's temporal coverage. Only 60\% of the injections have ten or more good detections inside the window. It
 depends strongly on latitude (Fig.~\ref{fig:compl}): crowded fields have high $q_{99}$ and lose events at the
-threshold. Vetting removes a further fraction of the deep events, mainly because a deep fade on a faint star is
-seen only in non-detections, and partly to the single-series and two-level tests when few series cover the
-window.
+threshold.
+
+Vetting is the larger loss. Of the 1149 detected injections, 51--55\% of those with depths of 0.1--0.6\,mag
+end as ``multi-series consistent'', but only 36\% at 0.6--1.0\,mag and 19\% at 1.0--1.5\,mag. The losses at
+large depth have three causes.
+\begin{itemize}
+\item \emph{Non-detections} (14--29\%). A deep fade takes a faint star below the plate limits, and too few
+detections are left in the window for a per-series test.
+\item \emph{The two-level test} (16--30\%). When the best-scoring window does not match the event's edges,
+it contains undimmed plates, or plates outside it sit at the dimmed level. The coherence override rescues only
+events seen by most series.
+\item \emph{Single series} (10--30\% across depths). Only one series covers the window well.
+\end{itemize}
+These are the same tests that remove the archive's artefacts, so their cost to real events has to be measured
+rather than assumed. A real event can be rejected in the same way, so the injection test, not the candidate
+list, sets the completeness.
 
 \begin{figure*}
 \centering
@@ -339,10 +355,11 @@ same bins as dimmings, although the injections are dimmings. Windows longer than
 range and are not counted.
 
 Table~\ref{tab:limits} and Fig.~\ref{fig:limits} give the limits. Vetting losses are included through
-$\bar c$. Without them (detection completeness only) the limits are tighter by the factor in the last column.
-For events longer than two years and deeper than 0.35\,mag the archive constrains the rate to $f\lesssim
-\flimLongMidRound$: fewer than about \oneinLongMid{} stars with $B<14$ undergo such an unexplained event
-in the century. Below 0.2\,mag the limits are weak, because the plates are photometrically limited at the
+$\bar c$. With detection completeness alone the limits would be tighter by the factor in the last column, but
+those numbers are not valid limits: the candidates that the vetting rejects have not all been shown to be
+artefacts. They show what lossless vetting would give. For 2--20\,yr events of 0.35--1.0\,mag the limits are
+$f<\flimLongMid$ to $\flimLongDeep$: fewer than about \oneinLongMid{} stars with $B<14$ undergo such an
+unexplained event in the century. Below 0.2\,mag the limits are weak, because the plates are photometrically limited at the
 0.1\,mag level and because shallow events are dominated by stellar activity.
 
 \input{tab_limits.tex}
@@ -378,9 +395,10 @@ main benefits are a calibrated null across 254 fields without per-field tuning, 
 known variables.
 
 \paragraph{Limitations}
-(i) The injections are boxes; smooth or ramp-like events are detected somewhat less often. (ii) Events starting
-after 1975 were not injected. (iii) The 93 candidates whose window is carried by non-detections, median
-depth 3.2\,mag, are not adjudicated; most are detection failures of bright or blended stars, but pixel-level
+(i) The injections are boxes; smooth or ramp-like events are detected somewhat less often. (ii) No injected event
+extends past 1975: the 1975--1990 plates, mostly from the Damon patrol cameras, are searched but their completeness is
+not measured. (iii) The 93 candidates whose window is carried by non-detections, median
+depth 3.2\,mag, are not adjudicated. Many are probably detection failures of bright or blended stars, but pixel-level
 photometry would be needed to rule out real disappearances. Our completeness accounts for this class, so the
 limits remain valid. (iv) Stars with a Gaia DR3 variability class are counted in $N$, but their events are
 explained by construction. (v) The sample is $B<14$, and 38\% of it lies at $|b|<5^\circ$, where the null is
@@ -393,9 +411,12 @@ A likelihood-native masked autoencoder on top of a hierarchical plate model give
 null for century-long plate light curves. Searching 44,772 stars in 254 fields with it, and vetting every
 candidate against the artefacts of the archive, we find no unexplained multi-year change deeper than 0.35\,mag.
 The resulting limits, $f<\flimLongDeep$ for 0.6--1.0\,mag and $f<\flimLongMid$ for 0.35--0.6\,mag
-dimmings lasting 2--20\,yr, are a base rate for claims of unusual long-term behaviour in individual stars. The
-pipeline is cheap enough (about 3\,s per star on four CPU cores) to run on the full archive. At that scale the
-limits would approach the $10^{-5}$ regime where the one known event, YZ~Cep, lives.
+dimmings lasting 2--20\,yr, are a base rate for claims of unusual long-term behaviour in individual stars.
+The completeness is limited by the vetting, not by the detection. Two improvements would tighten the limits by
+factors of 2--6 at fixed sample size: vetting the window refitted to the event's edges, and adjudicating
+non-detection fades with pixel photometry on the plate cutouts. The search costs about 3\,s per star on four
+CPU cores, so it can run on the full archive. At that scale the limits would approach the $10^{-5}$ regime where
+the one known event, YZ~Cep, lives.
 
 \begin{acknowledgments}
 This work uses data from the DASCH project at Harvard University. The DASCH project at Harvard is grateful for

@@ -103,6 +103,7 @@ def main(out, dest=None):
     if dest:
         open(dest, "w").write(txt + "\n")
         R.to_csv(dest.replace(".txt", ".csv"), index=False)
+        inj.drop(columns=["depth"]).to_csv(os.path.join(os.path.dirname(dest), "injections_all.csv.gz"), index=False)
         paper_tables(R, N, len(surv), os.path.join(os.path.dirname(os.path.abspath(dest)), "..", "paper"))
 
 
@@ -131,8 +132,7 @@ def paper_tables(R, N, nsurv, pdir):
     open(f"{pdir}/tab_limits.tex", "w").write("\n".join(lines) + "\n")
     get = lambda dur, dep: R[(R.dur == dur) & (R.depth == dep)].iloc[0]
     deep, mid = get("2-20 yr", "(0.6, 1.0]"), get("2-20 yr", "(0.35, 0.6]")
-    nums = {"flimLongDeep": f"${sci(deep.f95_vet)}$", "flimLongMid": f"${sci(mid.f95_vet)}$",
-            "flimLongMidRound": f"$10^{{{int(np.ceil(np.log10(mid.f95_vet)))}}}$",
+    nums = {"flimLongDeep": sci(deep.f95_vet), "flimLongMid": sci(mid.f95_vet),
             "oneinLongMid": f"1 in {int(round(1 / mid.f95_vet, -2)):,}",
             "cvetLongDeep": f"{deep.cbar_vet:.2f}", "cdetLongDeep": f"{deep.cbar:.2f}", "nsurv": str(nsurv)}
     open(f"{pdir}/numbers.tex", "w").write("".join(f"\\newcommand{{\\{k}}}{{{v}}}\n" for k, v in nums.items()))

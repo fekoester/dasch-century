@@ -7,6 +7,7 @@ import os
 import sys
 
 import matplotlib
+import matplotlib.ticker
 import numpy as np
 import pandas as pd
 
@@ -108,14 +109,10 @@ def lightcurves(repo, out):
 
 
 def completeness(repo, out):
-    V = pd.concat([pd.read_csv(f) for f in glob.glob("out/inj_vet/*.csv")])
-    I = pd.concat([pd.read_csv(f"{repo}/results/{p}/{p}_inj_injections.csv") for p in ("p1", "p2")])
+    I = pd.read_csv(f"{repo}/results/injections_all.csv.gz")   # from rate_limit.py: det (incl. top 5), surv
     I = I[I.T_true >= 2]
     I["band"] = pd.cut(I.absb, [0, 5, 15, 40, 90], right=False, labels=BANDS)
-    key = I.field + "|" + I.star.astype(str)
-    v = V.assign(key=V.field + "|" + V.star.astype(str)).set_index("key").verdict
-    I["survive"] = key.map(v).fillna("").str.startswith("multi-series consistent")
-    I["survive"] &= I.det
+    I["survive"] = I.surv
     edges = np.array([0.1, 0.2, 0.35, 0.6, 1.0, 1.5])
     mid = np.sqrt(edges[1:] * edges[:-1])
     I["dep"] = pd.cut(I.D_true, edges)
@@ -128,6 +125,7 @@ def completeness(repo, out):
             ax.errorbar(mid, g["mean"], yerr=se, color=BAND_C[b], lw=1.6, marker="o", ms=3.5, capsize=0,
                         elinewidth=0.8, label=f"$|b|$ {b}°")
         ax.set_xscale("log")
+        ax.xaxis.set_minor_locator(matplotlib.ticker.NullLocator())
         ax.set_xticks([0.1, 0.2, 0.35, 0.6, 1.0, 1.5])
         ax.set_xticklabels(["0.1", "0.2", "0.35", "0.6", "1.0", "1.5"])
         ax.set_xlabel("injected depth [mag]  (2–20 yr)")
@@ -157,6 +155,7 @@ def limits(repo, out):
             ax.plot(xs, ys0, color=CAT[k], lw=0.9, ls=(0, (2, 2)), zorder=2)
     ax.set_xscale("log")
     ax.set_yscale("log")
+    ax.xaxis.set_minor_locator(matplotlib.ticker.NullLocator())
     ax.set_xticks(edges)
     ax.set_xticklabels(["0.1", "0.2", "0.35", "0.6", "1.0", "1.5"])
     ax.set_xlabel("depth [mag]")
