@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dasch-century"
-version = "0.0.1"
-description = "Century-scale variability in Harvard DASCH plates: hierarchical plate-systematics model with censoring"
+version = "0.1.0"
+description = "Learned-null search for decade-scale variability in the Harvard DASCH plate archive"
 requires-python = ">=3.10"
 dependencies = [
   "daschlab>=1.1",
@@ -16,7 +16,12 @@ dependencies = [
   "statsmodels",
   "jax[cpu]>=0.4",
   "optax>=0.2.4",
+  "matplotlib",
+  "astropy",
+  "requests",
 ]
+license = {text = "MIT"}
+readme = "README.md"
 
 [tool.setuptools.packages.find]
 where = ["src"]

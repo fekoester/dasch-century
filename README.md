@@ -1,115 +1,94 @@
 # dasch-century
 
-Century-scale stellar variability in the Harvard **DASCH** photographic plate archive (≈1885–1990),
-using a hierarchical model of plate systematics with censored (upper-limit) likelihoods, and
-learned representations later on.
+**How often do stars change by tenths of a magnitude over decades?** A search of 44,772 stars in the Harvard
+**DASCH** photographic-plate archive (1885–1990), using a likelihood-native, self-supervised null model of
+plate light curves.
 
-> **Status (2026-12-14):** early research code. Data access, baseline statistics, the hierarchical
-> null model and the event scan are implemented and being validated on two test fields.
-> See [`docs/notes.md`](docs/notes.md) for the running log.
+## Result in one paragraph
 
-## Science question
+We searched 254 randomly placed fields (0.75° cones, APASS B < 14, all Galactic latitudes) for multi-year
+dimmings and brightenings, then vetted every candidate above its field's 99% threshold: plate-series and
+instrument-family consistency, blend and misidentification tests, local zero-points, field peers, and Gaia DR3
+classes. **No unexplained event deeper than 0.35 mag survives.** The 17 survivors without a known variability
+class are all shallow (0.07–0.23 mag). From injection–recovery on 36 of the fields we derive 95% upper limits on the
+fraction of stars with such an event in the century. For example, f < 1×10⁻⁴ for 0.6–1 mag, 2–20 yr
+dimmings (before vetting losses; see [`results/limits.txt`](results/limits.txt)). The positive control, YZ Cep
+(1.1 mag, 1924–41), is recovered blind as rank 1 of its field.
 
-What varies on decade-to-century timescales? Examples: secular dimmers, slow novae, long-period
-dippers, state changes, vanishing sources. Only plate archives have the baseline. The obstacle is
-plate systematics (emulsions, plate series, the 1953–1968 "Menzel gap", defects, blends), which
-create false trends at the 0.1–0.2 mag/century level.
+Paper draft: [`paper/`](paper/). Running log of every decision and dead end: [`docs/notes.md`](docs/notes.md).
 
-**Closest prior work:** Liu 2026 ([arXiv:2612.10405](https://arxiv.org/abs/2612.10405)) ran a
-heuristic search of 218,695 DASCH stars for 12–20 yr dimmings. It recovered 43–59% of injected
-events and found one survivor, YZ Cep. We use it as the benchmark and YZ Cep as the positive
-control. What this project adds: plate-level latents fitted jointly with the stars, an explicit
-censoring and dropout model, and, later, self-supervised representations for anomaly search.
+## Method
 
-## Model
-
-For star $i$ on plate (solution) $p$, with $\tau_p = (t_p-1940)/100$:
-
-$$
-\mu_{ip} = a_i + b_i\tau_p + z_p + k_p(r_i-\bar r) + c_p(\chi_i-\bar\chi),\qquad
-\sigma^2_{ip} = e^2_{ip} + s_i^2 + v_p^2
-$$
-
-- **Good detections:** $\log(1-\pi_{ip}) + \log t_5(m_{ip}\mid\mu_{ip},\sigma_{ip})$
-- **Censored rows** (non-detections at $L=\ell_p$, and `CLOSE_TO_LIMITING` detections at
-  $L=\ell_p-0.5$, because that flag is a cut on the *observed* magnitude):
-  $\log\big[\pi_{ip} + (1-\pi_{ip})\,\Phi\big((\mu_{ip}-L_{ip}-\Delta)/s\big)\big]$
-- **Dropout:** $\pi_{ip}=\sigma(\alpha_p+\beta_i)$. Even on plates 1–2 mag deeper than the star,
-  about 11% of rows are non-detections (matching failures, defects, source splitting).
-- **Priors:** plate parameters are drawn around series-level means; every hyper-scale has a
-  proper prior (otherwise the MAP funnel degenerates); the secular slopes get a sparse Cauchy prior.
-- **Gauge:** with relative photometry, $b$ and $a-r$ are only defined up to
-  $\mathrm{span}\{1,\chi,r\}$. They are projected onto its orthogonal complement.
-- **Inference:** MAP by L-BFGS (JAX), then a Laplace error on $b_i$ from the per-star Fisher block.
-
-**Event scan** (`events.py`): a censored matched filter over box events
-$\Lambda_i=\max_{t_0,T,D}\sum_{p\in W}[\ell_{ip}(\mu_{ip}+D)-\ell_{ip}(\mu_{ip})]$, computed with
-cumulative sums. Includes injection–recovery whose detection of the dimmed star follows the fitted
-selection function (soft threshold at the plate limit, near-limit flags).
-
-**Joint event + null fit** (`joint.py`): per star, with the plates frozen, a profile likelihood ratio
-$\Lambda^{\rm joint}_i=\max_{\theta,D,e_0,e_1}\log p(\cdot\,|\,\text{event})-\max_\theta\log p(\cdot\,|\,\text{null})$
-for a box $\mu\to\mu+D\,\mathbb 1[e_0\le t<e_1]$. The star parameters $\theta$ are re-fitted with the
-event, so the null terms can no longer absorb it.
-- **Continuous parameters:** Levenberg–Marquardt on a Gauss–Newton Hessian through the per-row latents.
-- **Edges:** the likelihood is piecewise constant in the edges, so they are profiled exactly over the
-  star's inter-night intervals. The reported edge is the posterior mean, with posterior sd
-  $\sigma_e^2=\sum_k p_k(\bar t_k-\langle e\rangle)^2+\sum_k p_k w_k^2/12$.
-- **Depth error:** $\sigma_D^2=\sigma^2_{\rm sandwich}+\mathbf c^\top K\mathbf c+\sigma^2_{\rm edge}$.
-  - The sandwich $H^{-1}MH^{-1}$ uses per-row scores clustered by night.
-  - $K$ is the residual drift kernel fitted on the field by `noise.py`.
-  - $\mathbf c=[H_{\rm GN}^{-1}J_\mu^\top{\rm diag}(h_\mu)]_D$ is the linear response of $\hat D$ to a
-    magnitude shift of each row.
+1. **Hierarchical plate model** (`src/dasch_century/hiermodel.py`). For star *i* on plate *p*:
+   - the mean is μ = a_i + b_i τ_p + δ_{i,s} + z_p + k_p r_i + c_p χ_i, with plate zero-point, magnitude and
+     colour terms, star × series offsets, and a secular slope;
+   - the likelihood is censored and categorical. Each row is one of: a good detection (Student-t), a near-limit
+     detection (interval-censored), a false match, a dropout, or a non-detection below the plate limit.
+     In DASCH most of the information about a fading star sits in its non-detections.
+2. **Masked autoencoder as a learned null** (`mae.py`, `docs/mae.md`). A small transformer (d = 64, 4 layers)
+   over 210 half-year bins predicts a star's deviation from the plate model in masked spans of 0.5–20 yr.
+   - Its loss is the exact censored likelihood of the masked plates (Gauss–Hermite over a shared bin offset).
+   - Training uses level/slope jitter, so the star's own fitted parameters cannot leak the event into the
+     baseline.
+   - A learned shared-offset variance g_W calibrates long windows.
+3. **Window test** (`mae_search.py`). S_W = max_D ℓ_W(D) − ℓ_W(0) for every window of 0.5–20 yr, plus head and
+   tail windows. On held-out fields 2S follows χ²₁ (tail fractions 0.043 / 0.012 / 0.003 at the
+   5 / 1 / 0.1% points).
+4. **Candidates and vetting** (`scripts/candidates.py`, `series_check.py`, `gaia_class.py`, `cutout_phot.py`).
+   Candidates are the stars above their field's 99% threshold. They are tested for independent-telescope
+   consistency and against the artefacts we found in the archive: patrol-camera misidentifications, PSF-dependent
+   blends, the Damon patrol cameras, and field-wide plate systematics. Survivors are cross-matched with Gaia DR3
+   variability classes and, where needed, re-measured on the plate pixels.
+5. **Completeness and limits** (`scripts/p1_inject.py`, `inject_vet.py`, `rate_limit.py`). Box dimmings are
+   injected into real light curves, re-fitted and re-searched exactly as in the search, then vetted. The limits
+   use completeness per |b| band, weighted by the number of stars searched in each band.
 
 ## Layout
 
-```
-src/dasch_century/
-  pull.py        # download DR7 light curves for a cone (daschlab public API)
-  prep.py        # raw JSON -> columnar parquet with the censoring scheme
-  baseline.py    # step-3 robust statistics (ensemble zero-points, slopes, change points)
-  hiermodel.py   # hierarchical plate + star model with censoring and dropout (JAX)
-  events.py      # censored matched-filter event scan + injection-recovery
-  noise.py       # lagged residual covariance -> drift kernel used in the depth errors
-  joint.py       # joint event + null profile fit, exact edge posteriors, calibrated depth errors
-  mae.py         # likelihood-native masked autoencoder (learned null) + EP Gaussian-process baselines
-  mae_search.py  # anomaly search with the MAE as learned null: windowed shift test, injection-recovery
-scripts/
-  run_field.sh   # pull -> prep -> fit -> scan for one field
-  candidates.py  # learned-null candidate list: coherence veto, per-field thresholds, flags
-  series_check.py# candidate vetting: plate-series, deep-plate detection fraction, neighbours, blends
-  vet_plot.py    # residuals by plate series for vetting
-  recal.py       # per-field empirical-Bayes recalibration of search outputs (shared-level variance)
-  shape_figures.py # injection-recovery by event shape, joint fit vs MAE versions
-  exploration/   # first-contact scripts (API smoke test, KIC 8462852 slopes)
-results/         # small summary tables (CSV)
-docs/notes.md    # running research log
-docs/mae.md      # MAE design, results and learned-null search
-```
+| path | contents |
+|---|---|
+| `src/dasch_century/` | data pull and prep, hierarchical model, event scan, joint fit, MAE, learned-null search |
+| `scripts/` | archive drivers, candidates, vetting, injections, limits, figures (each has a usage docstring) |
+| `models/v4all_params.pkl` | the frozen learned null used for the archive search (trained on the 13 development fields) |
+| `results/p1/`, `results/p2/` | per-field vetting tables, candidate lists, calibration gates, injections |
+| `results/limits.{txt,csv}` | occurrence-rate limits |
+| `results/cf/` | development fields, each scored by a cross-fitted model that never saw it |
+| `docs/notes.md` | lab notebook (all numbers in the paper trace back to it) |
+| `docs/archive_search_plan.md` | the archive-search plan and status |
+| `paper/` | AASTeX manuscript |
 
-## Quickstart
+## Reproducing
+
+Needs Python ≥ 3.10 and about 4 CPU cores. Raw light curves are pulled from the public DASCH DR7 API (no key)
+into a work directory, which is not in this repository (about 0.35 MB of gzipped JSON per star, so about 15 GB for
+the 254 fields; the post-processing lane deletes it once a field is vetted).
 
 ```bash
 pip install -e .
-scripts/run_field.sh 301.5644 44.45685 1800 14.0 data/field_kic846
+cd $WORK   # holds data/, out/ (both git-ignored)
+python /path/to/dasch-century/scripts/archive_fields.py existing_fields.csv out/p2_fields.csv --prefix p2 --per-cell 17 --seed 2
+python /path/to/dasch-century/scripts/archive_run.py out/p2_fields.csv /path/to/dasch-century/models/v4all_params.pkl
+bash /path/to/dasch-century/scripts/p2_post.sh                     # candidates, vetting, Gaia class, cleanup
+python /path/to/dasch-century/scripts/p1_inject.py select p2 2      # injection fields
+python /path/to/dasch-century/scripts/p1_inject.py run /path/to/dasch-century/models/v4all_params.pkl p2
+python /path/to/dasch-century/scripts/p1_inject.py score out/p2_inj p2
+PYTHONPATH=/path/to/dasch-century/scripts python /path/to/dasch-century/scripts/inject_vet.py p2 <fields>
+python /path/to/dasch-century/scripts/rate_limit.py out results/limits.txt
 ```
 
-Data access: the public DASCH API (`api.starglass.cfa.harvard.edu`) needs no key. Expect about
-1 s per light curve, and keep it polite: 4 concurrent requests. Raw data and model outputs go to
-`data/` and `out/`, which are git-ignored.
+Model training (`python -m dasch_century.mae train …`) and the cross-fit are in `scripts/crossfit.sh`.
 
-## Test fields
+## Acknowledgements and data
 
-| field | centre | stars | purpose |
-| --- | --- | --- | --- |
-| `field_kic846` | KIC 8462852, r=0.5°, B<14 | 458 | Schaefer/Hippke debate; null calibration |
-| `field_yzcep` | YZ Cep, r=0.5°, B<13.5 | 195 | positive control (Liu 2026 dimming 1924–1940) |
+This work uses data from the DASCH project at Harvard University. Per the DASCH data policy, publications using
+DASCH data acknowledge the project and its funding (NSF grants AST-0407380, AST-0909073 and AST-1313370).
+It also uses Gaia DR3 (ESA, processed by DPAC) and APASS. This repository contains only derived tables; the
+plate data are served by DASCH (https://dasch.cfa.harvard.edu).
 
-## References
+## Citation
 
-- Williams 2025, DASCH DR7 overview, [arXiv:2501.12977](https://arxiv.org/abs/2501.12977); `daschlab` (PyPI)
-- Liu 2026, YZ Cep dimming, [arXiv:2612.10405](https://arxiv.org/abs/2612.10405)
-- Schaefer 2016, [arXiv:1601.03256](https://arxiv.org/abs/1601.03256); Hippke et al. 2016, [arXiv:1601.07314](https://arxiv.org/abs/1601.07314); Lund et al. 2016, [arXiv:1605.02760](https://arxiv.org/abs/1605.02760)
-- Ma et al. 2026, MFF-Net plate calibration, [arXiv:2608.01391](https://arxiv.org/abs/2608.01391)
-- Tang et al. 2013, DASCH long-term variables, [arXiv:1304.7504](https://arxiv.org/abs/1304.7504)
-- Donoso-Oliva et al. 2023, Astromer, [arXiv:2205.01677](https://arxiv.org/abs/2205.01677)
+See [`CITATION.cff`](CITATION.cff). Archived releases have a Zenodo DOI.
+
+## License
+
+Code: MIT ([`LICENSE`](LICENSE)). Derived tables: CC BY 4.0.

@@ -1,0 +1,17 @@
+cff-version: 1.2.0
+message: "If you use this software or its result tables, please cite it as below."
+title: "dasch-century: a learned-null search for decade-scale stellar variability in the DASCH plate archive"
+type: software
+authors:
+  - family-names: "TODO-family-name"
+    given-names: "TODO-given-name"
+version: 0.1.0
+date-released: 2026-12-17
+license: MIT
+repository-code: "https://github.com/fekoester/dasch-century"
+keywords:
+  - photographic plates
+  - DASCH
+  - stellar variability
+  - anomaly detection
+  - masked autoencoder

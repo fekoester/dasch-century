@@ -1,5 +1,5 @@
 # Cross-fit nulls for the 11 training fields (docs/archive_search_plan.md §1-2). Runs after the injection lanes.
-cd /tmp/claude-0/s/862605747859/scratchpad && source venv/bin/activate
+cd "${WORK:?set WORK to the work directory with data/ and out/}" && source venv/bin/activate
 while pgrep -f "p1_inject.py run" >/dev/null; do sleep 60; done
 A="field_kic846 f100p20 f285p15 f320p50 f255p40 f350p60"
 B="field_yzcep f005p60 f045p45 f270p60 f020p30"
