@@ -10,7 +10,7 @@ pixel check).
 - The 11 training fields were cross-fitted: YZ Cep is recovered blind, and the vetting rule that rejected it
   is fixed.
 - Survivors: Be stars only (Gaia ESP-ELS). 157265429 is now identified as a Gaia-variable K dwarf (activity).
-- **Phase 2a done (2026-12-17 15:55 JST):** 204 more fields (37,346 stars in the tables, 35,321 searched), 12
+- **Phase 2a done (2026-12-17 15:55 JST):** 204 more fields (37,346 stars in the tables, 35,321 searched), 12 Injection completeness on 24 fields done; final limits in results/limits.txt.
   cells x 17 fields, no failed stage. Calibration holds away from the plane and is loose in crowded bulge
   fields (per-field q99 absorbs it). No unexplained candidate deeper than 0.35 mag; 16 shallow (0.07-0.23 mag)
   multi-series survivors. The Damon patrol cameras are now one instrument family in the vetting. Injections

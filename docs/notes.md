@@ -1202,3 +1202,35 @@ non-detections with only 4 good detections — plausible for a UX Ori-type star,
 f < 3/(N c̄): ≥ 2 yr, 0.6–1.0 mag f < 8.5e-5; 0.35–0.6 mag f < 1.0e-4; 0.5–2 yr, 0.6–1.0 mag f < 1.5e-4.
 Shallow bins (< 0.35 mag) are not zero-event bins any more (16 unexplained survivors). Injections on 24
 phase-2 fields (2 per cell, `p1_inject.py select p2 2`) are running to replace the phase-1 c̄.
+
+## Phase 2a: injection completeness and final limits (17 Dec, 19:40 JST)
+
+Box fades were injected into 24 phase-2a fields, two per cell, 1949 injections in all (`results/p2/p2_inj*`).
+They were scored the same way as phase 1: a fade counts as detected when its span S_max exceeds the clean
+field's q99.
+
+- Completeness over injections with ≥ 10 good rows in the window is **0.57**; phase 1 was 0.66. The loss sits
+  in the crowded fields, where the null is miscalibrated and so pushes the per-field q99 up. Examples:
+  f051p63 (q99 = 160) has c = 0.23 and f085p36 (q99 = 95) has c = 0.24. The |b| > 40° fields have c = 0.71–0.96.
+- Because of this, c is measured per |b| band from the p1 and p2 injections together (2881 injections).
+  It is then weighted by the number of stars searched in each band:
+  0–5° 16,845; 5–15° 14,101; 15–40° 8,999; 40–90° 4,827; N = 44,772.
+  The expected number of detections is μ(f) = f Σ_b N_b c_b, which gives f95 = U_k / (N c̄).
+  c is taken over all injections, so missing plate coverage counts as a miss.
+- The 17 unexplained multi-series survivors (|D| 0.07–0.23 mag) are counted as real events in their bins,
+  which is conservative. Windows longer than 20 yr lie outside the injected range and are not counted.
+
+| depth [mag] | 0.5–2 yr: c̄, k, f95 | 2–20 yr: c̄, k, f95 |
+|---|---|---|
+| 0.1–0.2  | 0.045, 2, 3.1e-3 | 0.15, 8, 2.2e-3 |
+| 0.2–0.35 | 0.15, 1, 6.9e-4  | 0.40, 1, 2.7e-4 |
+| 0.35–0.6 | 0.28, 0, **2.4e-4** | 0.57, 0, **1.2e-4** |
+| 0.6–1.0  | 0.40, 0, **1.7e-4** | 0.67, 0, **1.0e-4** |
+| 1.0–1.5  | 0.39, 0, 1.7e-4  | 0.79, 0, **8.5e-5** |
+
+These limits are about 15% looser than the provisional ones, which used the phase-1 c̄. Most of the new stars
+are at low |b|, where completeness is lower. The limits are still 4× tighter than phase 1 alone
+(phase 1, 2–20 yr: 4.0e-4 at 0.6–1 mag, 5.0e-4 at 0.35–0.6 mag).
+The binomial standard error on c̄ is 0.02–0.04, i.e. 4–8% on f95. Completeness counts only the detection
+stage; the vetting cascade's own losses are not yet injected.
+Script: `scripts/rate_limit.py`; output: `results/limits.{txt,csv}`.
