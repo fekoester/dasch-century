@@ -1133,3 +1133,72 @@ before. Two more stars carry labels:
     the pixels, but it is probably stellar activity, not an anomaly.
   - What would tell them apart: a Gaia epoch light curve or TESS rotation/flares (activity), or a colour
     change. Spots redden only weakly in B−V; grey dust is achromatic.
+
+## Phase 2a: 204 more fields (16 Dec 14:16 – 17 Dec 15:55 JST)
+
+**Run.** 204 fields from `archive_fields.py --prefix p2 --per-cell 17 --seed 2` (12 cells of |b| x Dec, ≥ 3°
+from each other and from the 63 earlier fields; list in `results/p2/p2_fields.csv`). Same pipeline and the
+same frozen v4_all null as phase 1: pull → plate model → MAE → window search → candidates (top 5 per field)
+→ series vetting → Gaia class → disk cleanup (`scripts/p2_post.sh`). 37,346 stars in the tables, 35,321
+searched (median 140 per field, 47–600), ~133 M rows. No failed stage. Wall time ~26 h, including two
+container restarts (17:31 and 10:14 JST; only in-flight jobs were lost and rerun) — the container is
+reclaimed when no background task is running, so a keep-alive waiter must always be up.
+Search speed ~40–58k rows/min per process with two processes on 4 cores; the dense plane fields came first.
+
+**Fixes during the run.**
+- `gaia_class.py`: a failed TAP query (ESA archive 503) used to be written as "no Gaia match"; now it writes
+  nothing and the field is retried. Cleanup no longer waits for Gaia.
+- `disk_guard.sh`: pauses the download driver below 12 GB free (it never triggered; minimum 28 GB).
+
+**Calibration** (`results/p2/gate.txt`; span-window tail fractions at the χ²₁ 95/99/99.9% points, nominal
+0.05/0.01/0.001):
+
+| set | stars | 95% | 99% | 99.9% |
+|---|---|---|---|---|
+| reference (v4 held-out) | 418 | 0.043 | 0.012 | 0.0032 |
+| phase 2a pooled | 35,321 | 0.051 | 0.016 | 0.0052 |
+| \|b\| 0–5° | 12,783 | 0.060 | 0.022 | 0.0077 |
+| \|b\| 5–15° | 11,673 | 0.052 | 0.017 | 0.0049 |
+| \|b\| 15–40° | 6,861 | 0.043 | 0.012 | 0.0034 |
+| \|b\| 40–90° | 4,004 | 0.033 | 0.008 | 0.0018 |
+
+A clean latitude trend: the null is conservative at high latitude and too narrow in crowded fields. The worst
+fields are the bulge fields near the Galactic centre (f270m31: 0.16/0.091/0.051; f271m27, f278m38, f274m24,
+f281m35), i.e. crowding/blending, which the hierarchical model does not describe. The per-field q99
+threshold absorbs it for candidate selection (it is set by the field's own stars), at the cost of
+completeness there.
+
+**Instrument families in the vetting.** All four of the deepest "multi-series consistent" phase-2
+candidates were brightenings carried only by the Damon patrol cameras (dnb/dnr/dny, 1969–1990), the same
+artefact as f158p61 in phase 1. `series_check.py` now maps dnb/dnr/dny (and dsb/dsr/dsy) to one family and
+requires ≥ 2 families at 2σ (`n_families_2sig`; `scripts/refamily.py` applies it to existing tables).
+Effect: p2 5 verdicts → "single instrument family (Damon patrol)", p1 4 (including f158p61 158256148, now
+caught automatically), cf 2 (both f270p60, 1969–73). YZ Cep is unaffected (no Damon series); re-applying the
+verdict to the per-field cf tables also brings them to the v2 verdicts (YZ Cep 1925–41 multi-series
+consistent).
+
+**Candidates** (`results/p2/p2_all_vet.csv`; 1020 vetted = top 5 of 204 fields; 436 above the field q99,
+of which ~1% of stars by construction):
+
+| verdict (excess ≥ 1) | n |
+|---|---|
+| blend/misID: two levels | 94 |
+| series-inconsistent | 78 |
+| single series | 74 |
+| too few detections per series | 65 |
+| fade carried by non-detections (± detections at baseline) | 77 |
+| multi-series consistent (+1 blend risk) | 36 |
+| single instrument family (Damon) | 5 |
+| field-wide / local zero-point / PSF blend | 7 |
+
+Of the 36 multi-series survivors, 20 are known Gaia classes (6 LPV, 5 Be, 4 RS, 2 ECL, 1 BE|GCAS, 1
+solar-like, 1 DSCT). The 16 unexplained are all shallow: |D| = 0.07–0.23 mag, excess 1.0–2.7, windows
+0.5–51 yr, no preferred epoch. **No unexplained survivor is deeper than 0.35 mag in phase 1 or 2a.**
+The top score of the run (f348p66 161690698, 17.7× q99, −3.2 mag for half a year in 1950) is a misID that
+the two-level test catches. A Gaia YSO (f086p09 97795899, +5.2 mag 1929–37) is a fade carried by
+non-detections with only 4 good detections — plausible for a UX Ori-type star, but not testable here.
+
+**Occurrence limits (provisional, phase-1 completeness):** with N = 9,451 + 35,321 = 44,772 stars and
+f < 3/(N c̄): ≥ 2 yr, 0.6–1.0 mag f < 8.5e-5; 0.35–0.6 mag f < 1.0e-4; 0.5–2 yr, 0.6–1.0 mag f < 1.5e-4.
+Shallow bins (< 0.35 mag) are not zero-event bins any more (16 unexplained survivors). Injections on 24
+phase-2 fields (2 per cell, `p1_inject.py select p2 2`) are running to replace the phase-1 c̄.

@@ -7,7 +7,9 @@ run:    per field (claim-locked, so several lanes can run side by side):
 score:  completeness = P(span S_max of an injected star > the clean field's q99 of span S_max), for injections
         with >= 10 good rows inside, by depth and duration bins; also per field and per |b| band.
 
-Usage: python scripts/p1_inject.py select | run <params.pkl> | score <out_prefix>
+Usage: python scripts/p1_inject.py select [prefix=p1] [per_cell=1] | run <params.pkl> [prefix] | score <out> [prefix]
+(prefix p2: phase-2 fields, out/p2_fields.csv -> out/p2_inj_fields.csv; per_cell 2 adds the field nearest the
+cell's upper star-count quartile.)
 Run from the scratch root.
 """
 import os
@@ -23,17 +25,20 @@ def nstars(n):
     return sum(1 for _ in open(f"out/hm/{n}_stars.csv")) - 1
 
 
-def select():
-    F = pd.read_csv("out/p1_fields.csv")
+def select(pre="p1", per_cell=1):
+    F = pd.read_csv(f"out/{pre}_fields.csv")
     F["nstar"] = [nstars(n) for n in F.name]
-    pick = [g.iloc[(g.nstar - g.nstar.median()).abs().argsort().iloc[0]] for _, g in F.groupby("cell")]
-    S = pd.DataFrame(pick)
-    S.to_csv("out/p1_inj_fields.csv", index=False)
+    pick = []
+    for _, g in F.groupby("cell"):
+        for q in [0.5, 0.75][:per_cell]:
+            pick.append(g.iloc[(g.nstar - g.nstar.quantile(q)).abs().argsort().iloc[0]])
+    S = pd.DataFrame(pick).drop_duplicates("name")
+    S.to_csv(f"out/{pre}_inj_fields.csv", index=False)
     print(S[["name", "cell", "b", "nstar"]].to_string(index=False))
 
 
-def run(params):
-    S = pd.read_csv("out/p1_inj_fields.csv")
+def run(params, pre="p1"):
+    S = pd.read_csv(f"out/{pre}_inj_fields.csv")
     py = sys.executable
     for _, r in S.iterrows():
         n = r["name"]
@@ -71,8 +76,8 @@ def span_max(path):
     return s
 
 
-def score(out):
-    S = pd.read_csv("out/p1_inj_fields.csv")
+def score(out, pre="p1"):
+    S = pd.read_csv(f"out/{pre}_inj_fields.csv")
     rows = []
     for _, r in S.iterrows():
         n = r["name"]
@@ -105,8 +110,8 @@ def score(out):
 if __name__ == "__main__":
     cmd = sys.argv[1]
     if cmd == "select":
-        select()
+        select(*(sys.argv[2:3] or ["p1"]), *[int(x) for x in sys.argv[3:4]])
     elif cmd == "run":
-        run(sys.argv[2])
+        run(sys.argv[2], *sys.argv[3:4])
     else:
-        score(sys.argv[2])
+        score(sys.argv[2], *sys.argv[3:4])

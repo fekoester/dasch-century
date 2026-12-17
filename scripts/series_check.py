@@ -40,6 +40,20 @@ def residuals(table, prefix):
     return df
 
 
+# Series that share cameras, site and epoch are one instrument family for the independence test: the Damon
+# patrol cameras (1960s-1980s, blue/red/yellow) read whole fields bright together in some years (f158p61 in
+# phase 1, four phase-2 brightenings), so dnb + dnr agreeing is one telescope, not two.
+FAMILY = {"dnb": "damon_n", "dnr": "damon_n", "dny": "damon_n", "dsb": "damon_s", "dsr": "damon_s", "dsy": "damon_s"}
+
+
+def families_2sig(R, mean):
+    """Number of distinct instrument families among the series significant at 2 sigma with the sign of the mean."""
+    if len(R) == 0:
+        return 0
+    sig = (R["shift"] / R.se > 2) if mean > 0 else (R["shift"] / R.se < -2)
+    return int(R.series[sig].map(lambda x: FAMILY.get(x, x)).nunique())
+
+
 def check(df, star, t0, t1, min_n=4):
     T = t1 - t0
     pad = max(T, 5.0)
@@ -63,6 +77,7 @@ def check(df, star, t0, t1, min_n=4):
     c2 = float((w * (R["shift"] - mean) ** 2).sum())
     return dict(n_series=len(R), shift_wmean=mean, shift_wse=float(w.sum() ** -0.5),
                 n_series_2sig_same_sign=int(((R["shift"] / R.se > 2) if mean > 0 else (R["shift"] / R.se < -2)).sum()),
+                n_families_2sig=families_2sig(R, mean),
                 chi2_homog=c2, p_homog=float(chi2.sf(c2, max(len(R) - 1, 1))) if len(R) > 1 else np.nan,
                 frac_flagged_in=flagged), R
 
@@ -259,6 +274,9 @@ def verdict(c):
         # two levels, and at the same epochs (a box event's recovery also puts plates at the other level)
         return "blend/misID: two levels"
     if ns >= 2 and n2 >= 2 and (c.get("p_homog", 0) > 0.01 or n2 == ns):
+        nf = c.get("n_families_2sig", n2)
+        if np.isfinite(nf) and nf < 2:
+            return "single instrument family (Damon patrol)"
         nb, nbse, sh = c.get("nb_shift", 0), c.get("nb_se", np.inf), c.get("shift_wmean", 0)
         if np.sign(nb) == np.sign(sh) and abs(nb) > 2 * nbse and abs(nb) > 0.5 * abs(sh):
             return "local zero-point"
