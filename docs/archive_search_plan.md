@@ -18,7 +18,7 @@ pixel check).
   f < 1.0e-4 (2-20 yr, 0.6-1 mag) and f < 1.2e-4 (2-20 yr, 0.35-0.6 mag) from detection
   completeness. Including vetting losses (`scripts/inject_vet.py`): f < 2.4e-4 and 2.1e-4. Vetting keeps only
   19-55% of the detected injections. See `docs/notes.md` "Vetting completeness".
-- **Release prep (17 Dec):** README, LICENSE (MIT), CITATION.cff (author TODO), frozen null in `models/`,
+- **Release prep (17 Dec):** README, LICENSE (MIT), CITATION.cff, frozen null in `models/`,
   AASTeX draft in `paper/` (`scripts/paper_figures.py` makes the figures; `rate_limit.py` writes the tables).
 - Not done: figures per survivor (beyond f111m18), Notion update, span-window preference in vetting,
   per-(star, series) offsets for the patrol cameras.
