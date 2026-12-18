@@ -17,7 +17,7 @@ vetting keeps only 19–55% of the injected events that the search detects, and 
 the limits by factors of 2–6. The positive control, YZ Cep
 (1.1 mag, 1924–41), is recovered blind as rank 1 of its field.
 
-Paper draft: [`paper/`](paper/). Running log of every decision and dead end: [`docs/notes.md`](docs/notes.md).
+Paper draft: [`paper/main.pdf`](paper/main.pdf) (build the arXiv package with `paper/make_arxiv.sh`). Running log of every decision and dead end: [`docs/notes.md`](docs/notes.md).
 
 ## Method
 

@@ -22,3 +22,4 @@ paper/*.blg
 paper/*.fls
 paper/*.fdb_latexmk
 paper/*.synctex.gz
+paper/arxiv_submission.tar.gz

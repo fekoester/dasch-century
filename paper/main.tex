@@ -38,8 +38,7 @@ cascade keeps only 19--55\% of the injected events that the search detects, and 
 the limits by factors of 2--6. Code, the frozen null model and all candidate tables are public.
 \end{abstract}
 
-\keywords{Photographic plates (1236) --- Stellar variability --- Astronomy data analysis (1858) --- Neural networks (1933) --- Time domain astronomy (2109)}
-% TODO: check UAT numbers
+\keywords{Photographic photometry (1229) --- Variable stars (1761) --- Light curves (918) --- Time domain astronomy (2109) --- Outlier detection (1934) --- Neural networks (1933) --- Astrostatistics (1882)}
 
 \section{Introduction}
 \label{sec:intro}
@@ -53,15 +52,17 @@ change must be judged. The debate about the century-scale dimming of KIC~8462852
 \citep{Schaefer2016,Hippke2016} turned largely on this point: how often do plate light curves of normal stars
 show changes of that size?
 
-The Digital Access to a Sky Century @ Harvard project (DASCH; \citealt{Grindlay2009,Laycock2010,Tang2013})
+The Digital Access to a Sky Century @ Harvard project (DASCH; \citealt{Grindlay2009,Grindlay2012,Laycock2010,Tang2013})
 has digitised the Harvard plate collection, giving light curves with typically $10^3$ epochs between 1885 and
 1990 for every star brighter than $B\approx 14$--15. Plate light curves are dominated by systematics: emulsion
 and plate-series changes, a gap in coverage in 1953--1968, PSF-dependent blending in large-pixel patrol
 cameras, and detection limits that turn a fading star into a sequence of non-detections. A search that ignores
 the non-detections throws away most of the information about a dimming event; a search that treats every
 deviation from a parametric model as a candidate drowns in systematics. The closest prior work is a
-large heuristic search of 218,695 DASCH stars for 12--20\,yr, $\geq1$\,mag dimmings \citep{Liu2026}, which
-recovered 43--59\% of injected events and found one convincing event, the 1924--1941 dimming of YZ~Cep.
+search of 218,695 DASCH stars with $10<B<13.5$ within $10^\circ$ of the Galactic plane for 12--20\,yr,
+1.0--2.5\,mag dimmings \citep{Liu2026}. Its pipeline placed 43--59\% of injected events on a list for visual
+review, and one star survived vetting and review: YZ~Cep, a G0 dwarf that was 1.1\,mag fainter from 1924
+through 1940.
 
 Here we combine a physically structured likelihood with a self-supervised learned null. We ask a narrower but
 quantitative question: what fraction of stars in the archive show a box-like change of depth $D$ and duration
@@ -76,7 +77,7 @@ and the artefacts it found, Section~\ref{sec:completeness} completeness, and Sec
 
 \subsection{DASCH light curves}
 We use DASCH DR7 light curves calibrated against APASS \citep{Henden2016}, downloaded through the public
-StarGlass API.\footnote{\url{https://api.starglass.cfa.harvard.edu/public}, via the \texttt{daschlab} package.}
+StarGlass API (\url{https://api.starglass.cfa.harvard.edu/public}) with the \texttt{daschlab} package \citep{daschlab}.
 Every (star, plate) row is one of four outcomes. A \emph{good detection} has a calibrated magnitude $m$ and
 error $e$. A \emph{near-limit} detection carries the \texttt{CLOSE\_TO\_LIMITING} flag, which is a cut
 $\ell_p-m<0.5$ on the \emph{observed} magnitude; we treat it as interval-censored at $\ell_p-0.5$ rather than
@@ -350,7 +351,7 @@ upper limit is
 f<\frac{U_k}{N\bar c},\qquad U_k=\tfrac12\chi^2_{0.95}\!\left(2k+2\right),
 \end{equation}
 with $U_0=3.00$ \citep{Gehrels1986}. We treat all 17 unexplained survivors as real events in their bins. This is
-conservative, since most are likely activity cycles of unrecognised active stars. Brightenings are counted in the
+conservative: some or all of them may be activity cycles of stars without a Gaia class, or residual systematics. Brightenings are counted in the
 same bins as dimmings, although the injections are dimmings. Windows longer than 20\,yr lie outside the injected
 range and are not counted.
 
@@ -360,7 +361,7 @@ those numbers are not valid limits: the candidates that the vetting rejects have
 artefacts. They show what lossless vetting would give. For 2--20\,yr events of 0.35--1.0\,mag the limits are
 $f<\flimLongMid$ to $\flimLongDeep$: fewer than about \oneinLongMid{} stars with $B<14$ undergo such an
 unexplained event in the century. Below 0.2\,mag the limits are weak, because the plates are photometrically limited at the
-0.1\,mag level and because shallow events are dominated by stellar activity.
+0.1\,mag level and because the shallow candidates include stellar activity that Gaia does not classify.
 
 \input{tab_limits.tex}
 
@@ -377,9 +378,9 @@ dashed: detection completeness only.}
 \label{sec:discussion}
 
 \paragraph{Comparison with prior searches}
-\citet{Liu2026} found one event (YZ~Cep) among 218,695 stars for 12--20\,yr dimmings deeper than about 1\,mag,
-at 43--59\% completeness. That implies a rate of order $10^{-5}$ for that corner of parameter space, which a
-sample of our size cannot test. Our search is complementary. It reaches 0.2--0.6\,mag depths and 0.5--20\,yr
+\citet{Liu2026} found one event (YZ~Cep) among 218,695 stars near the plane for 12--20\,yr dimmings of
+1.0--2.5\,mag, and derived a rate of $(1.3$--$1.7)\times10^{-5}$ such dimmings per star per century. A sample
+of our size cannot test that corner of parameter space. Our search is complementary. It reaches 0.2--0.6\,mag depths and 0.5--20\,yr
 durations, and the 1\,mag, 17\,yr dimming of YZ~Cep is the strongest event in its field by a factor of five
 in $S$. For KIC~8462852 the window search finds no episodic event ($S_{\max}=2.75$, all $|D|<0.16$\,mag), and
 the hierarchical secular slope ($b=0.10$\,mag\,century$^{-1}$) lies at about $1\sigma$ of the field's
@@ -419,21 +420,21 @@ CPU cores, so it can run on the full archive. At that scale the limits would app
 the one known event, YZ~Cep, lives.
 
 \begin{acknowledgments}
-This work uses data from the DASCH project at Harvard University. The DASCH project at Harvard is grateful for
-partial support from NSF grants AST-0407380, AST-0909073 and AST-1313370. This work has made use of data from
+This work has made use of data provided by Digital Access to a Sky Century @ Harvard (DASCH), which has been
+partially supported by NSF grants AST-0407380, AST-0909073, and AST-1313370. Work on DASCH Data Release 7
+received support from the Smithsonian American Women's History Initiative Pool. This work has made use of data from
 the European Space Agency mission Gaia, processed by the Gaia Data Processing and Analysis Consortium (DPAC);
 funding for the DPAC has been provided by national institutions, in particular the institutions participating
 in the Gaia Multilateral Agreement. This research was made possible through the use of the AAVSO Photometric
 All-Sky Survey (APASS), funded by the Robert Martin Ayers Sciences Fund and NSF AST-1412587. The analysis code
 was developed with the assistance of an AI coding assistant (Claude, Anthropic).
-% TODO: check the APASS and DASCH acknowledgement wording against their current requests
 \end{acknowledgments}
 
 \section*{Data availability}
 Code, the frozen null model, per-field candidate and vetting tables, injection results and the limit tables are
 available at \url{https://github.com/fekoester/dasch-century} and archived on Zenodo (doi:TODO).
 
-\software{JAX \citep{JAX2018}, NumPy, pandas, SciPy, Astropy \citep{Astropy2022}, matplotlib, daschlab}
+\software{JAX \citep{JAX2018}, NumPy, pandas, SciPy, Astropy \citep{Astropy2022}, matplotlib, daschlab \citep{daschlab}}
 
 \bibliography{refs}{}
 \bibliographystyle{aasjournal}
